@@ -1,7 +1,8 @@
+
 import crypto from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { encryptTokenSecret, hashStateToken } from "./_lib/tokenCrypto";
+import { encryptTokenSecret, hashStateToken } from "./_lib/tokenCrypto.js";
 
 const mockGetUser = vi.fn();
 const mockFrom = vi.fn();
@@ -13,7 +14,7 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import handler from "./gsc";
+import handler from "./gsc.js";
 
 const TEST_ENC_KEY = crypto.randomBytes(32).toString("hex");
 const PHARM_UUID_1 = "11111111-1111-4111-8111-111111111111";

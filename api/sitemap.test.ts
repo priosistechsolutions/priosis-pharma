@@ -1,3 +1,4 @@
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 
@@ -11,7 +12,7 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import handler from "./sitemap";
+import handler from "./sitemap.js";
 
 function createMockRes() {
   let statusCode = 200;

@@ -6,8 +6,8 @@ import {
   canActorManagePharmacyIntegration,
   createServiceClient,
   handleSharedGoogleOAuthCallback,
-} from "./_lib/googleOAuth";
-import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard";
+} from "./_lib/googleOAuth.js";
+import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard.js";
 import {
   buildGoogleOAuthAuthorizeUrl,
   computeDateRangeFromPreset,
@@ -20,31 +20,31 @@ import {
   querySearchConsoleAnalytics,
   revokeGoogleOAuthToken,
   submitSearchConsoleSitemap,
-} from "./_lib/googleSearchConsole";
+} from "./_lib/googleSearchConsole.js";
 import {
   decryptTokenSecret,
   encryptTokenSecret,
   generateOpaqueStateToken,
   generatePkcePair,
   hashStateToken,
-} from "./_lib/tokenCrypto";
+} from "./_lib/tokenCrypto.js";
 import {
   doesPropertyMatchAllowedDomains,
   doesSitemapBelongToProperty,
   gscAnalyticsQuerySchema,
   parseSearchConsoleProperty,
   searchConsolePropertySchema,
-} from "../src/lib/gscValidation";
+} from "../src/lib/gscValidation.js";
 
 type AppRole = "super_admin" | "organization_admin" | "pharmacy_admin" | "pharmacy_staff";
 
 const UUID_SCHEMA = z.string().uuid("Select a valid pharmacy.");
 const SAFE_SEO_INTEGRATION_COLUMNS =
   "id, pharmacy_id, provider, google_account_email, property_url, property_type, permission_level, ownership_verified, sitemap_url, sitemap_status, last_sitemap_submitted_at, last_sitemap_error, status, last_error, last_synced_at, sync_in_progress, sync_started_at, disconnected_at, verification_checked_at, connected_by, created_at, updated_at";
-const OAUTH_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const ANALYTICS_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
-const FORCE_REFRESH_COOLDOWN_MS = 60 * 1000; // 60 seconds quota guard
-const SYNC_LOCK_STALE_MS = 120 * 1000; // 2 minutes
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const ANALYTICS_CACHE_TTL_MS = 15 * 60 * 1000;
+const FORCE_REFRESH_COOLDOWN_MS = 60 * 1000;
+const SYNC_LOCK_STALE_MS = 120 * 1000;
 
 const canActorManagePharmacySeo = canActorManagePharmacyIntegration;
 
@@ -175,7 +175,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  // OAuth browser callback route supporting both GSC and GBP providers on /api/gsc
   if (
     req.method === "GET" &&
     (typeof req.query.state === "string" ||
@@ -185,7 +184,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return handleSharedGoogleOAuthCallback(req, res, admin);
   }
 
-  // All other endpoints strictly require authenticated Supabase user JWT
   const actorOrErr = await authenticateRequest(req, admin);
   if ("status" in actorOrErr) {
     return res.status(actorOrErr.status).json({ error: actorOrErr.message });
@@ -210,9 +208,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .is("archived_at", null)
         .order("pharmacy_name", { ascending: true });
 
-      if (phError) {
-        return res.status(500).json({ error: phError.message });
-      }
+      if (phError) return res.status(500).json({ error: phError.message });
 
       const { data: integrations } = await admin
         .from("seo_integrations")
@@ -251,9 +247,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .eq("id", pharmacyId)
       .maybeSingle();
 
-    if (!pharmacy) {
-      return res.status(404).json({ error: "Pharmacy not found." });
-    }
+    if (!pharmacy) return res.status(404).json({ error: "Pharmacy not found." });
 
     const { data: integration } = await admin
       .from("seo_integrations")
@@ -309,7 +303,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ error: "Forbidden: cannot manage Search Console for this pharmacy." });
   }
 
-  // Action 1: Start server-side Google OAuth with CSRF state + PKCE
   if (action === "initiate_oauth") {
     const subCheck = await checkPharmacySubscriptionLimit(admin, pharmacyId, {
       feature: "googleSearchConsole",
@@ -378,7 +371,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ authorizeUrl, expiresAt });
   }
 
-  // Action 2: Disconnect & revoke OAuth tokens
   if (action === "disconnect") {
     const { data: existingToken } = await admin
       .from("integration_tokens")
@@ -456,7 +448,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ disconnected: true, googleRevoked, revokeNote });
   }
 
-  // Remaining actions require valid Google OAuth credentials + connected pharmacy token
   if (!oauthConfigResult.configured) {
     return res.status(503).json({
       error: `Google OAuth credentials are not configured (${oauthConfigResult.missing.join(", ")}).`,
@@ -466,7 +457,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const oauthConfig = oauthConfigResult.config;
 
-  // Server-side plan entitlement check for GSC operations (disconnect above stays unrestricted)
   if (["list_properties", "associate_property", "sync_sitemaps", "submit_sitemap", "query_analytics"].includes(action)) {
     const subCheck = await checkPharmacySubscriptionLimit(admin, pharmacyId, {
       feature: "googleSearchConsole",
@@ -476,7 +466,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Action 3: List accessible Search Console properties from Google API
   if (action === "list_properties") {
     try {
       const accessToken = await getValidAccessTokenForPharmacy(admin, pharmacyId, oauthConfig);
@@ -518,7 +507,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Action 4: Associate & verify an eligible property matching the pharmacy's verified domain
   if (action === "associate_property") {
     const propertyParse = searchConsolePropertySchema.safeParse(body.propertyUrl);
     if (!propertyParse.success) {
@@ -606,7 +594,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .select(SAFE_SEO_INTEGRATION_COLUMNS)
         .single();
 
-      // Best-effort sitemap discovery from Google
       try {
         const sitemaps = await listSearchConsoleSitemaps(accessToken, siteSummary.siteUrl);
         if (updatedIntegration && sitemaps.length > 0) {
@@ -633,7 +620,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           }
         }
       } catch {
-        // Property association succeeded; sitemap discovery can be retried separately
+        // Sitemap discovery can be retried separately.
       }
 
       await writeServerAuditLog(admin, {
@@ -664,7 +651,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Load current integration for Sitemap & Analytics actions
   const { data: integration } = await admin
     .from("seo_integrations")
     .select(SAFE_SEO_INTEGRATION_COLUMNS)
@@ -684,7 +670,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  // Action 5: Sync sitemaps from Google API
   if (action === "sync_sitemaps") {
     const locked = await acquireSyncLock(admin, pharmacyId);
     if (!locked) {
@@ -746,7 +731,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Action 6: Submit XML sitemap to Google Search Console (Published active custom domains only)
   if (action === "submit_sitemap") {
     const { data: pharmacy } = await admin
       .from("pharmacies")
@@ -883,7 +867,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
-  // Action 7: Query Search Analytics with snapshot caching & quota protection
   if (action === "query_analytics") {
     const parsedQuery = gscAnalyticsQuerySchema.safeParse({
       pharmacyId,

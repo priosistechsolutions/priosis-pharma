@@ -1,6 +1,7 @@
+
 import { describe, expect, it } from "vitest";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import handler from "./resolve-tenant";
+import handler from "./resolve-tenant.js";
 
 function createMockRes() {
   const headers: Record<string, string> = {};

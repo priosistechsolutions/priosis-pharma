@@ -1,5 +1,6 @@
+
 import { z } from "zod";
-import { HOSTNAME_REGEX, isReservedPlatformDomain } from "./domainValidation";
+import { HOSTNAME_REGEX, isReservedPlatformDomain } from "./domainValidation.js";
 
 export type SearchConsolePropertyType = "domain" | "url_prefix";
 export type SearchConsoleSearchType = "web" | "image" | "video" | "news";

@@ -1,3 +1,4 @@
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   buildGoogleAuthorizeUrlWithScopes,
@@ -18,8 +19,8 @@ import {
   type GoogleOAuthConfig,
   type GoogleOAuthConfigResult,
   type GoogleTokenResponse,
-} from "./googleOAuth";
-import { parseSearchConsoleProperty } from "../../src/lib/gscValidation";
+} from "./googleOAuth.js";
+import { parseSearchConsoleProperty } from "../../src/lib/gscValidation.js";
 
 export {
   classifyGoogleApiError,

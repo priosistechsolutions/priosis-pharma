@@ -1,5 +1,6 @@
+
 import { z } from "zod";
-import { HOSTNAME_REGEX, isReservedPlatformDomain } from "./domainValidation";
+import { HOSTNAME_REGEX, isReservedPlatformDomain } from "./domainValidation.js";
 
 export const GBP_ACCOUNT_RESOURCE_REGEX = /^accounts\/[a-zA-Z0-9_-]+$/;
 export const GBP_LOCATION_RESOURCE_REGEX = /^(accounts\/[a-zA-Z0-9_-]+\/)?locations\/[a-zA-Z0-9_-]+$/;

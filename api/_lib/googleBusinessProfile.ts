@@ -2,12 +2,12 @@ import {
   classifyGoogleApiError,
   GoogleApiError,
   parseJsonSafe,
-} from "./googleOAuth";
+} from "./googleOAuth.js";
 import type {
   GbpApiAccessState,
   GbpAttributeSnapshotItem,
   GbpLocationSnapshot,
-} from "../../src/types/database";
+} from "../../src/types/database.js";
 
 export const GBP_OAUTH_SCOPES = [
   "https://www.googleapis.com/auth/business.manage",

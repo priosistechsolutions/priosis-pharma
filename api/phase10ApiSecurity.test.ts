@@ -1,3 +1,4 @@
+
 import crypto from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
@@ -12,11 +13,11 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import billingHandler from "./billing";
-import webhookHandler from "./billing-webhook";
-import gscHandler from "./gsc";
-import gbpHandler from "./gbp";
-import analyticsHandler from "./analytics";
+import billingHandler from "./billing.js";
+import webhookHandler from "./billing-webhook.js";
+import gscHandler from "./gsc.js";
+import gbpHandler from "./gbp.js";
+import analyticsHandler from "./analytics.js";
 
 const PHARM_UUID_1 = "11111111-1111-4111-8111-111111111111";
 const PLAN_UUID_1 = "44444444-4444-4444-8444-444444444444";

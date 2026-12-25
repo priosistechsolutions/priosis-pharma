@@ -1,6 +1,7 @@
+
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
-import { classifyHostname, normalizeHostname } from "../src/utils/hostname";
+import { classifyHostname, normalizeHostname } from "../src/utils/hostname.js";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {
