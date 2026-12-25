@@ -1,0 +1,40 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build outputs
+dist
+dist-ssr
+*.local
+
+# Environment variables (never commit secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Supabase local artifacts
+supabase/.branches
+supabase/.temp
+
+# Vercel
+.vercel
+
+# Logs & OS files
+logs
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
