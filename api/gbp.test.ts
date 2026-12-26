@@ -252,6 +252,30 @@ describe("Vercel /api/gbp Multi-Tenant OAuth, Location Association, Updates & Re
           error: null,
         });
       }
+      if (table === "profiles") {
+        return makeChain({
+          data: {
+            id: "owner-1",
+            role: "pharmacy_admin",
+            organization_id: null,
+            is_active: true,
+          },
+          error: null,
+        });
+      }
+      if (table === "pharmacies") {
+        return makeChain({
+          data: {
+            id: PHARM_UUID_1,
+            organization_id: null,
+            archived_at: null,
+          },
+          error: null,
+        });
+      }
+      if (table === "pharmacy_members") {
+        return makeChain({ data: { id: "member-owner-1" }, error: null });
+      }
       if (table === "integration_tokens") {
         return {
           upsert: (row: Record<string, unknown>) => {

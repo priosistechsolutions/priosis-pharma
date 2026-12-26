@@ -485,16 +485,16 @@ export async function canActorManagePharmacyIntegration(
   actor: AuthenticatedActor,
   pharmacyId: string
 ): Promise<boolean> {
-  if (actor.role === "super_admin") return true;
-  if (actor.role === "pharmacy_staff") return false;
-
-  const { data: pharmacy } = await admin
+  const { data: pharmacy, error: pharmacyError } = await admin
     .from("pharmacies")
     .select("id, organization_id, archived_at")
     .eq("id", pharmacyId)
     .maybeSingle();
 
-  if (!pharmacy || pharmacy.archived_at) return false;
+  if (pharmacyError || !pharmacy || pharmacy.archived_at) return false;
+
+  if (actor.role === "super_admin") return true;
+  if (actor.role === "pharmacy_staff") return false;
 
   if (
     actor.role === "organization_admin" &&
@@ -504,7 +504,9 @@ export async function canActorManagePharmacyIntegration(
     return true;
   }
 
-  const { data: member } = await admin
+  if (actor.role !== "pharmacy_admin") return false;
+
+  const { data: member, error: memberError } = await admin
     .from("pharmacy_members")
     .select("id")
     .eq("pharmacy_id", pharmacyId)
@@ -513,7 +515,7 @@ export async function canActorManagePharmacyIntegration(
     .eq("is_active", true)
     .maybeSingle();
 
-  return Boolean(member);
+  return !memberError && Boolean(member);
 }
 
 export function sanitizeInternalRedirectPath(
@@ -724,6 +726,63 @@ export async function handleSharedGoogleOAuthCallback(
   const actionPrefix = isGbp ? "gbp" : "gsc";
   const resourceType = isGbp ? "google_business_connection" : "seo_integration";
   const pharmacyId = stateRow.pharmacy_id as string;
+
+  const initiatedBy =
+    typeof stateRow.initiated_by === "string" ? stateRow.initiated_by : "";
+
+  if (!initiatedBy || !pharmacyId) {
+    return redirectOAuthResult(res, safeRedirect, {
+      [statusQueryKey]: "error",
+      reason: "authorization_revoked",
+      pharmacyId,
+    });
+  }
+
+  const { data: currentProfile, error: profileError } = await admin
+    .from("profiles")
+    .select("id, role, organization_id, is_active")
+    .eq("id", initiatedBy)
+    .maybeSingle();
+
+  const validRoles: AppRole[] = [
+    "super_admin",
+    "organization_admin",
+    "pharmacy_admin",
+    "pharmacy_staff",
+  ];
+
+  if (
+    profileError ||
+    !currentProfile ||
+    currentProfile.is_active !== true ||
+    !validRoles.includes(currentProfile.role as AppRole)
+  ) {
+    return redirectOAuthResult(res, safeRedirect, {
+      [statusQueryKey]: "error",
+      reason: "authorization_revoked",
+      pharmacyId,
+    });
+  }
+
+  const currentActor: AuthenticatedActor = {
+    userId: currentProfile.id,
+    role: currentProfile.role as AppRole,
+    organizationId: currentProfile.organization_id as string | null,
+  };
+
+  const canStillManage = await canActorManagePharmacyIntegration(
+    admin,
+    currentActor,
+    pharmacyId
+  );
+
+  if (!canStillManage) {
+    return redirectOAuthResult(res, safeRedirect, {
+      [statusQueryKey]: "error",
+      reason: "authorization_revoked",
+      pharmacyId,
+    });
+  }
 
   const persistErrorState = async (message: string) => {
     if (isGbp) {

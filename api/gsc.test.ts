@@ -247,6 +247,30 @@ describe("Vercel /api/gsc OAuth, Multi-Tenant Isolation, Sitemaps & Analytics Se
           error: null,
         });
       }
+      if (table === "profiles") {
+        return makeChain({
+          data: {
+            id: "owner-1",
+            role: "pharmacy_admin",
+            organization_id: null,
+            is_active: true,
+          },
+          error: null,
+        });
+      }
+      if (table === "pharmacies") {
+        return makeChain({
+          data: {
+            id: PHARM_UUID_1,
+            organization_id: null,
+            archived_at: null,
+          },
+          error: null,
+        });
+      }
+      if (table === "pharmacy_members") {
+        return makeChain({ data: { id: "member-owner-1" }, error: null });
+      }
       if (table === "integration_tokens") {
         return {
           upsert: (row: Record<string, unknown>) => {
@@ -295,6 +319,63 @@ describe("Vercel /api/gsc OAuth, Multi-Tenant Isolation, Sitemaps & Analytics Se
     expect(JSON.stringify(validRes.getBody())).not.toContain("plaintext-refresh");
   });
 
+  it("rejects OAuth callback when the initiating user's profile is inactive", async () => {
+    const storedTokenRows: Array<Record<string, unknown>> = [];
+    global.fetch = vi.fn();
+
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "oauth_states") {
+        return makeChain({
+          data: {
+            id: "state-revoked",
+            pharmacy_id: PHARM_UUID_1,
+            provider: "google_search_console",
+            initiated_by: "owner-1",
+            pkce_code_verifier_encrypted: encryptTokenSecret("revoked-verifier", TEST_ENC_KEY),
+            redirect_after: "/portal/google-search-console",
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            consumed_at: null,
+          },
+          error: null,
+        });
+      }
+      if (table === "profiles") {
+        return makeChain({
+          data: {
+            id: "owner-1",
+            role: "pharmacy_admin",
+            organization_id: null,
+            is_active: false,
+          },
+          error: null,
+        });
+      }
+      if (table === "integration_tokens") {
+        return {
+          upsert: (row: Record<string, unknown>) => {
+            storedTokenRows.push(row);
+            return Promise.resolve({ error: null });
+          },
+        };
+      }
+      return makeChain({ data: null, error: null });
+    });
+
+    const req = {
+      method: "GET",
+      headers: {},
+      query: { state: "valid_length_csrf_state_token_1234", code: "google-auth-code" },
+    } as unknown as VercelRequest;
+    const res = createMockRes();
+
+    await handler(req, res.res);
+
+    expect(res.getStatus()).toBe(302);
+    expect(res.getHeader("location")).toContain("gsc_status=error");
+    expect(res.getHeader("location")).toContain("authorization_revoked");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(storedTokenRows).toHaveLength(0);
+  });
   it("blocks associating a property that does not match verified pharmacy domains or is unverified on Google", async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: "owner-1" } }, error: null });
     mockFrom.mockImplementation((table: string) => {
