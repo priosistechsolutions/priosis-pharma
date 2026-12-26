@@ -310,7 +310,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!subCheck.allowed) {
       return res.status(subCheck.statusCode ?? 403).json({ error: subCheck.reason });
     }
-    if (!oauthConfigResult.configured) {
+    if ("missing" in oauthConfigResult) {
       return res.status(503).json({
         error: `Google OAuth credentials are not configured (${oauthConfigResult.missing.join(", ")}).`,
         missing: oauthConfigResult.missing,
@@ -448,7 +448,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ disconnected: true, googleRevoked, revokeNote });
   }
 
-  if (!oauthConfigResult.configured) {
+  if ("missing" in oauthConfigResult) {
     return res.status(503).json({
       error: `Google OAuth credentials are not configured (${oauthConfigResult.missing.join(", ")}).`,
       missing: oauthConfigResult.missing,
