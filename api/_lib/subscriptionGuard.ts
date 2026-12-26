@@ -9,9 +9,19 @@ export interface SubscriptionCheckResult {
   reason?: string;
 }
 
+function subscriptionCheckUnavailable(reason: string): SubscriptionCheckResult {
+  return {
+    enforced: true,
+    allowed: false,
+    statusCode: 503,
+    reason,
+  };
+}
+
 /**
- * Enforces server-side subscription plan limits and status when a pharmacy has a subscription record.
- * Preserves backwards compatibility when no subscription record exists yet on legacy pharmacies.
+ * Enforces server-side subscription plan limits and status.
+ * Legacy pharmacies without a subscription record remain backward compatible.
+ * Database errors and invalid subscription configuration fail closed.
  */
 export async function checkPharmacySubscriptionLimit(
   admin: SupabaseClient,
@@ -21,47 +31,67 @@ export async function checkPharmacySubscriptionLimit(
     addingCustomDomain?: boolean;
   }
 ): Promise<SubscriptionCheckResult> {
-  const subsQuery = admin.from("subscriptions");
-  if (!subsQuery) {
-    return { enforced: false, allowed: true };
-  }
-
-  const { data: subRow, error: subErr } = await subsQuery
+  const { data: subRow, error: subErr } = await admin
+    .from("subscriptions")
     .select("*")
     .eq("pharmacy_id", pharmacyId)
     .eq("is_current", true)
     .maybeSingle();
 
-  if (subErr || !subRow || typeof subRow !== "object" || !("plan_id" in subRow) || !subRow.plan_id) {
+  if (subErr) {
+    return subscriptionCheckUnavailable(
+      "Unable to verify subscription status. Please try again later."
+    );
+  }
+
+  if (!subRow) {
     return { enforced: false, allowed: true };
+  }
+
+  if (
+    typeof subRow !== "object" ||
+    !("plan_id" in subRow) ||
+    typeof subRow.plan_id !== "string" ||
+    !subRow.plan_id
+  ) {
+    return subscriptionCheckUnavailable(
+      "Subscription configuration is invalid. Please contact support."
+    );
   }
 
   const sub = subRow as Subscription;
-  const plansQuery = admin.from("subscription_plans");
-  if (!plansQuery) {
-    return { enforced: false, allowed: true };
-  }
 
-  const { data: planRow } = await plansQuery
+  const { data: planRow, error: planErr } = await admin
+    .from("subscription_plans")
     .select("*")
     .eq("id", sub.plan_id)
     .maybeSingle();
 
-  if (!planRow) {
-    return { enforced: false, allowed: true };
+  if (planErr || !planRow) {
+    return subscriptionCheckUnavailable(
+      "Unable to verify subscription plan. Please try again later."
+    );
   }
 
   const plan = planRow as SubscriptionPlan;
-  const { data: settingsRow } = await admin
+
+  const { data: settingsRow, error: settingsErr } = await admin
     .from("billing_settings")
     .select("grace_period_days")
     .eq("setting_key", "default")
     .maybeSingle();
 
+  if (settingsErr) {
+    return subscriptionCheckUnavailable(
+      "Unable to verify billing settings. Please try again later."
+    );
+  }
+
   const evaluated = evaluateSubscriptionAccess({
     subscription: sub,
     plan,
-    gracePeriodDays: (settingsRow as { grace_period_days?: number } | null)?.grace_period_days ?? 7,
+    gracePeriodDays:
+      (settingsRow as { grace_period_days?: number } | null)?.grace_period_days ?? 7,
   });
 
   if (!evaluated.hasPaidFeatureAccess) {
@@ -85,14 +115,21 @@ export async function checkPharmacySubscriptionLimit(
   }
 
   if (options.addingCustomDomain) {
-    const { data: existingDomains } = await admin
+    const { data: existingDomains, error: domainsErr } = await admin
       .from("domains")
       .select("id")
       .eq("pharmacy_id", pharmacyId)
       .is("archived_at", null)
       .neq("status", "removed");
 
-    const count = Array.isArray(existingDomains) ? existingDomains.length : 0;
+    if (domainsErr || !Array.isArray(existingDomains)) {
+      return subscriptionCheckUnavailable(
+        "Unable to verify custom domain usage. Please try again later."
+      );
+    }
+
+    const count = existingDomains.length;
+
     if (count >= evaluated.maxCustomDomains) {
       return {
         enforced: true,
