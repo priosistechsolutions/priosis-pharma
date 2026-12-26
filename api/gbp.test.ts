@@ -86,6 +86,42 @@ describe("Vercel /api/gbp Multi-Tenant OAuth, Location Association, Updates & Re
     global.fetch = originalFetch;
   });
 
+  it("rejects a Google Search Console state on the dedicated GBP callback", async () => {
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "oauth_states") {
+        return makeChain({
+          data: {
+            id: "state-gsc-mismatch",
+            pharmacy_id: PHARM_UUID_1,
+            provider: "google_search_console",
+            initiated_by: "owner-1",
+            pkce_code_verifier_encrypted: "unused",
+            redirect_after: "/portal/google-business-profile",
+            expires_at: new Date(Date.now() + 300_000).toISOString(),
+            consumed_at: null,
+          },
+          error: null,
+        });
+      }
+
+      return makeChain({ data: null, error: null });
+    });
+
+    const callbackReq = {
+      method: "GET",
+      headers: {},
+      query: { state: "valid-test-state-token-12345", code: "unused-code" },
+    } as unknown as VercelRequest;
+
+    const callbackRes = createMockRes();
+    await gbpHandler(callbackReq, callbackRes.res);
+
+    expect(callbackRes.getStatus()).toBe(400);
+    expect(callbackRes.getBody()).toEqual({
+      error: "OAuth state provider mismatch.",
+    });
+
+  });
   it("rejects unauthenticated callers and blocks pharmacy_staff & cross-tenant admins", async () => {
     const unauthReq = { method: "POST", headers: {}, query: {}, body: {} } as unknown as VercelRequest;
     const unauthRes = createMockRes();

@@ -692,7 +692,7 @@ export async function handleSharedGoogleOAuthCallback(
     return res.status(400).json({ error: "Unsupported OAuth state provider." });
   }
 
-  if (expectedProvider && provider !== expectedProvider && !process.env.GOOGLE_OAUTH_REDIRECT_URI) {
+  if (expectedProvider && provider !== expectedProvider) {
     return res.status(400).json({ error: "OAuth state provider mismatch." });
   }
 
