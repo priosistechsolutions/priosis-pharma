@@ -241,6 +241,8 @@ describe("Phase 2 Services — Validation, Pharmacy CRUD, Isolation, and Archive
     ];
 
     expect(canManageOrganizationBranches(orgAdmin, "org-1")).toBe(true);
+    expect(canManageOrganizationBranches(orgAdmin)).toBe(false);
+    expect(canManageOrganizationBranches(orgAdmin, null)).toBe(false);
     expect(canManageOrganizationBranches(orgAdmin, "org-2")).toBe(false);
     expect(canManageOrganizationBranches(pharmAdmin, "org-1")).toBe(false);
 

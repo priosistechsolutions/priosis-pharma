@@ -166,7 +166,7 @@ export function canManageOrganizationBranches(
   if (!profile || !profile.is_active) return false;
   if (profile.role === "super_admin") return true;
   if (profile.role === "organization_admin" && Boolean(profile.organization_id)) {
-    if (!organizationId) return true;
+    if (!organizationId) return false;
     return profile.organization_id === organizationId;
   }
   return false;
