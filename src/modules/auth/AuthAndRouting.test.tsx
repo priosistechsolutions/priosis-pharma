@@ -257,6 +257,27 @@ describe("Auth Guards, Role Guards, and Multi-Tenant Routing", () => {
     expect(screen.getByRole("link", { name: /Compliance Manager/i })).toBeInTheDocument();
   });
 
+  it("denies Master Super Admin access to the Pharmacy Owner Portal", () => {
+    const superAdminProfile: Profile = {
+      ...ownerProfile,
+      id: "super-1",
+      email: "master@priosis.online",
+      full_name: "Platform Owner",
+      role: "super_admin",
+    };
+
+    renderWithContexts("/portal", {
+      isAuthenticated: true,
+      userId: superAdminProfile.id,
+      email: superAdminProfile.email,
+      profile: superAdminProfile,
+      memberships: [],
+      activePharmacyId: null,
+    });
+
+    expect(screen.getByText(/Access Denied/i)).toBeInTheDocument();
+  });
+
   it("serves independently branded pharmacy storefront on custom domain without PRIOSIS branding", async () => {
     mockFetchPublishedWebsiteBundle.mockResolvedValueOnce({
       site: {

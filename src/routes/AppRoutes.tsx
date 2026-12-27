@@ -206,7 +206,7 @@ export function AppRoutes() {
         element={
           <AuthGuard>
             <RoleGuard
-              allowedRoles={["super_admin", "organization_admin", "pharmacy_admin", "pharmacy_staff"]}
+              allowedRoles={["organization_admin", "pharmacy_admin", "pharmacy_staff"]}
               requirePharmacyMembership
             >
               <OwnerLayout />
