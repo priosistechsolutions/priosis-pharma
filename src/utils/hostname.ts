@@ -27,7 +27,8 @@ export function classifyHostname(
     hostname === normalizedPrimary ||
     hostname === `www.${normalizedPrimary}` ||
     hostname === `admin.${normalizedPrimary}` ||
-    hostname === `app.${normalizedPrimary}`;
+    hostname === `app.${normalizedPrimary}` ||
+    hostname === `priosispharma.${normalizedPrimary}`;
 
   const isVercelPreview = hostname.endsWith(".vercel.app");
 
