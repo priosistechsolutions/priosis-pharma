@@ -1,6 +1,6 @@
 import React from "react";
+import { Navigate, Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
-import { Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { canAccessMasterAdmin, canAccessOwnerPortal, getDefaultDashboardPath } from "@/lib/rbac";
 import type { AppRole } from "@/types/database";
@@ -10,10 +10,12 @@ import { Button } from "@/components/ui/button";
 export function RoleGuard({
   allowedRoles,
   requirePharmacyMembership = false,
+  redirectOnDenied = false,
   children,
 }: {
   allowedRoles: AppRole[];
   requirePharmacyMembership?: boolean;
+  redirectOnDenied?: boolean;
   children: React.ReactNode;
 }) {
   const { profile, memberships } = useAuth();
@@ -25,15 +27,25 @@ export function RoleGuard({
   }
 
   const roleAllowed = allowedRoles.includes(profile.role);
-  const masterOk = allowedRoles.includes("super_admin") ? canAccessMasterAdmin(profile) || roleAllowed : roleAllowed;
-  const membershipOk = !requirePharmacyMembership || canAccessOwnerPortal(profile, memberships);
+  const masterOk = allowedRoles.includes("super_admin")
+    ? canAccessMasterAdmin(profile) || roleAllowed
+    : roleAllowed;
+  const membershipOk =
+    !requirePharmacyMembership || canAccessOwnerPortal(profile, memberships);
 
   if (!masterOk || !membershipOk) {
     const fallbackPath = getDefaultDashboardPath(profile, memberships);
+    const safeFallback =
+      fallbackPath !== "/unauthorized" ? fallbackPath : "/";
+
+    if (redirectOnDenied && safeFallback !== "/") {
+      return <Navigate to={safeFallback} replace />;
+    }
+
     return (
       <AccessDeniedCard
         message="You do not have server-verified authorization for this workspace section."
-        fallbackPath={fallbackPath !== "/unauthorized" ? fallbackPath : "/"}
+        fallbackPath={safeFallback}
       />
     );
   }

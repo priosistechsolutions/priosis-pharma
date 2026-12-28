@@ -163,7 +163,7 @@ export function AppRoutes() {
         path="/admin"
         element={
           <AuthGuard>
-            <RoleGuard allowedRoles={["super_admin"]}>
+            <RoleGuard allowedRoles={["super_admin"]} redirectOnDenied>
               <AdminLayout />
             </RoleGuard>
           </AuthGuard>

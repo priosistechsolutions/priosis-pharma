@@ -277,7 +277,7 @@ describe("Phase 2 — Pharmacy Management, Organizations & Role Guard UI", () =>
     expect(screen.getByText("Main Branch")).toBeInTheDocument();
   });
 
-  it("blocks pharmacy_admin from accessing Master Admin /admin/pharmacies and /admin/users", () => {
+  it("redirects pharmacy_admin from Master Admin /admin/pharmacies to the Pharmacy Owner Portal", async () => {
     const retailMembership: PharmacyAssignment = {
       id: "mem-r",
       pharmacy_id: "pharm-r",
@@ -298,6 +298,12 @@ describe("Phase 2 — Pharmacy Management, Organizations & Role Guard UI", () =>
       activePharmacyId: "pharm-r",
     });
 
-    expect(screen.getByText(/Access Denied/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: /Dashboard Overview/i })
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/Access Denied/i)).not.toBeInTheDocument();
   });
 });

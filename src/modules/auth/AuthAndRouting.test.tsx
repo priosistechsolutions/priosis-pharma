@@ -111,7 +111,7 @@ describe("Auth Guards, Role Guards, and Multi-Tenant Routing", () => {
     expect(screen.getByText(/Sign in to PRIOSIS PHARMA/i)).toBeInTheDocument();
   });
 
-  it("denies Master Admin (/admin) access to pharmacy_admin accounts", () => {
+  it("redirects pharmacy_admin accounts from /admin to the Pharmacy Owner Portal", async () => {
     renderWithContexts("/admin", {
       isAuthenticated: true,
       userId: ownerProfile.id,
@@ -121,10 +121,13 @@ describe("Auth Guards, Role Guards, and Multi-Tenant Routing", () => {
       activePharmacyId: "p-retail",
     });
 
-    expect(screen.getByText(/Access Denied/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/do not have server-verified authorization/i)
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("link", { name: /Dashboard Overview/i })
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/Access Denied/i)).not.toBeInTheDocument();
   });
 
   it("blocks Retail Pharmacies from accessing Hospital Pricing Disclosure (/portal/hospital-pricing)", () => {
