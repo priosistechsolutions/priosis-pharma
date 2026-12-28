@@ -1,9 +1,17 @@
-
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getSupabaseClient } from "@/services/supabaseClient";
 import { fetchAuthenticatedUserContext } from "@/modules/auth/authService";
-import { AuthContext, type AuthContextValue } from "@/modules/auth/auth-context";
+import {
+  AuthContext,
+  type AuthContextValue,
+} from "@/modules/auth/auth-context";
 import type { AuthState } from "@/types/auth";
 
 const ACTIVE_PHARMACY_STORAGE_KEY = "priosis_active_pharmacy_id";
@@ -23,6 +31,13 @@ const initialAuthState: AuthState = {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(initialAuthState);
 
+  const mountedRef = useRef(false);
+  const requestIdRef = useRef(0);
+  const currentUserIdRef = useRef<string | null>(null);
+  const activePharmacyIdRef = useRef<string | null>(null);
+
+  activePharmacyIdRef.current = state.activePharmacyId;
+
   const resolveActivePharmacyId = useCallback(
     (membershipPharmacyIds: string[]): string | null => {
       if (membershipPharmacyIds.length === 0) return null;
@@ -41,120 +56,175 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const loadSessionAndProfile = useCallback(async () => {
-    console.warn(
-      "[PRIOSIS AUTH] loadSessionAndProfile START",
-      new Date().toISOString()
-    );
+  const loadSessionAndProfile = useCallback(
+    async (showLoading = true): Promise<void> => {
+      const requestId = ++requestIdRef.current;
+      const supabase = getSupabaseClient();
+
+      if (!supabase) {
+        if (!mountedRef.current) return;
+
+        currentUserIdRef.current = null;
+
+        setState({
+          ...initialAuthState,
+          isLoading: false,
+          isConfigured: false,
+        });
+        return;
+      }
+
+      if (showLoading) {
+        setState((prev) => ({
+          ...prev,
+          isLoading: true,
+          error: null,
+        }));
+      }
+
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (sessionError) throw sessionError;
+
+        if (!mountedRef.current || requestId !== requestIdRef.current) {
+          return;
+        }
+
+        if (!session?.user) {
+          currentUserIdRef.current = null;
+
+          setState({
+            ...initialAuthState,
+            isLoading: false,
+            isConfigured: true,
+          });
+          return;
+        }
+
+        const userId = session.user.id;
+
+        const { profile, memberships } =
+          await fetchAuthenticatedUserContext(userId);
+
+        if (!mountedRef.current || requestId !== requestIdRef.current) {
+          return;
+        }
+
+        const validIds = memberships.map(
+          (membership) => membership.pharmacy_id
+        );
+
+        const previousActiveId =
+          currentUserIdRef.current === userId
+            ? activePharmacyIdRef.current
+            : null;
+
+        const activePharmacyId =
+          previousActiveId && validIds.includes(previousActiveId)
+            ? previousActiveId
+            : resolveActivePharmacyId(validIds);
+
+        currentUserIdRef.current = userId;
+
+        setState({
+          isLoading: false,
+          isConfigured: true,
+          isAuthenticated: Boolean(profile && profile.is_active),
+          userId,
+          email: session.user.email ?? profile?.email ?? null,
+          profile,
+          memberships,
+          activePharmacyId,
+          error:
+            profile && !profile.is_active
+              ? "Your account has been deactivated. Contact a PRIOSIS administrator."
+              : null,
+        });
+      } catch (err) {
+        if (!mountedRef.current || requestId !== requestIdRef.current) {
+          return;
+        }
+
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Failed to initialize authentication.";
+
+        console.error("[PRIOSIS AUTH] Loading failed:", message);
+
+        setState((prev) => ({
+          ...prev,
+          isLoading: false,
+          isConfigured: true,
+          error: message,
+        }));
+      }
+    },
+    [resolveActivePharmacyId]
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
 
     const supabase = getSupabaseClient();
 
     if (!supabase) {
-      console.warn("[PRIOSIS AUTH] Supabase client unavailable");
+      void loadSessionAndProfile();
 
-      setState({
-        ...initialAuthState,
-        isLoading: false,
-        isConfigured: false,
-      });
-      return;
+      return () => {
+        mountedRef.current = false;
+        requestIdRef.current += 1;
+      };
     }
 
-    setState((prev) => ({ ...prev, isLoading: true, error: null }));
-
-    try {
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
-
-      if (sessionError) {
-        throw sessionError;
-      }
-
-      if (!session?.user) {
-        console.warn("[PRIOSIS AUTH] No active session");
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        requestIdRef.current += 1;
+        currentUserIdRef.current = null;
+        activePharmacyIdRef.current = null;
 
         setState({
           ...initialAuthState,
           isLoading: false,
           isConfigured: true,
         });
+
         return;
       }
 
-      console.warn("[PRIOSIS AUTH] Loading user context");
-
-      const { profile, memberships } = await fetchAuthenticatedUserContext(
-        session.user.id
-      );
-
-      const validIds = memberships.map((m) => m.pharmacy_id);
-      const activePharmacyId = resolveActivePharmacyId(validIds);
-
-      console.warn("[PRIOSIS AUTH] User context loaded");
-
-      setState({
-        isLoading: false,
-        isConfigured: true,
-        isAuthenticated: Boolean(profile && profile.is_active),
-        userId: session.user.id,
-        email: session.user.email ?? profile?.email ?? null,
-        profile,
-        memberships,
-        activePharmacyId,
-        error:
-          profile && !profile.is_active
-            ? "Your account has been deactivated. Contact a PRIOSIS administrator."
-            : null,
-      });
-    } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Failed to initialize authentication.";
-
-      console.error("[PRIOSIS AUTH] Loading failed:", message);
-
-      setState({
-        ...initialAuthState,
-        isLoading: false,
-        isConfigured: true,
-        error: message,
-      });
-    }
-  }, [resolveActivePharmacyId]);
-
-  useEffect(() => {
-    console.warn("[PRIOSIS AUTH] AuthProvider effect START");
-
-    void loadSessionAndProfile();
-
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, _session) => {
-      console.warn(
-        "[PRIOSIS AUTH EVENT]",
-        event,
-        new Date().toISOString()
-      );
-
-      void loadSessionAndProfile();
+      if (
+        event === "SIGNED_IN" ||
+        event === "TOKEN_REFRESHED" ||
+        event === "USER_UPDATED"
+      ) {
+        void loadSessionAndProfile(false);
+      }
     });
 
+    void loadSessionAndProfile(true);
+
     return () => {
-      console.warn("[PRIOSIS AUTH] AuthProvider effect CLEANUP");
+      mountedRef.current = false;
+      requestIdRef.current += 1;
       subscription.unsubscribe();
     };
+  }, [loadSessionAndProfile]);
+
+  const refreshAuth = useCallback(async () => {
+    await loadSessionAndProfile(true);
   }, [loadSessionAndProfile]);
 
   const setActivePharmacyId = useCallback(
     (pharmacyId: string) => {
       const allowed = state.memberships.some(
-        (m) => m.pharmacy_id === pharmacyId && m.is_active
+        (membership) =>
+          membership.pharmacy_id === pharmacyId && membership.is_active
       );
 
       if (!allowed) return;
@@ -165,6 +235,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           pharmacyId
         );
       }
+
+      activePharmacyIdRef.current = pharmacyId;
 
       setState((prev) => ({
         ...prev,
@@ -177,10 +249,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       ...state,
-      refreshAuth: loadSessionAndProfile,
+      refreshAuth,
       setActivePharmacyId,
     }),
-    [state, loadSessionAndProfile, setActivePharmacyId]
+    [state, refreshAuth, setActivePharmacyId]
   );
 
   return (
