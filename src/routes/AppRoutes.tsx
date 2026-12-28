@@ -3,7 +3,6 @@ import { useTenant } from "@/hooks/useTenant";
 import { useAuth } from "@/hooks/useAuth";
 import { canAccessHospitalPricingModule, hasPermission } from "@/lib/rbac";
 import { DashboardLoadingSkeleton } from "@/components/common/States";
-import { ModulePendingNotice } from "@/components/common/ModulePendingNotice";
 import { PublicPlatformLayout } from "@/layouts/PublicPlatformLayout";
 import { AuthLayout } from "@/layouts/AuthLayout";
 import { AdminLayout } from "@/layouts/AdminLayout";
@@ -14,6 +13,7 @@ import { LoginPage } from "@/modules/auth/LoginPage";
 import { ForgotPasswordPage } from "@/modules/auth/ForgotPasswordPage";
 import { ResetPasswordPage } from "@/modules/auth/ResetPasswordPage";
 import { PlatformLandingPage } from "@/modules/dashboard/PlatformLandingPage";
+import { PlatformSiteSettingsPage } from "@/modules/platform-settings/PlatformSiteSettingsPage";
 import { MasterOverviewPage } from "@/modules/dashboard/MasterOverviewPage";
 import { OwnerOverviewPage } from "@/modules/dashboard/OwnerOverviewPage";
 import { PublicPharmacySitePage } from "@/modules/public-site/PublicPharmacySitePage";
@@ -191,13 +191,7 @@ export function AppRoutes() {
         <Route path="audit-logs" element={<AuditLogsPage />} />
         <Route
           path="settings"
-          element={
-            <ModulePendingNotice
-              title="Platform Settings"
-              phase="Phase 10"
-              description="Platform governance, security configuration, and regulatory disclaimer defaults."
-            />
-          }
+          element={<PlatformSiteSettingsPage />}
         />
       </Route>
 
@@ -250,3 +244,6 @@ export function AppRoutes() {
     </Routes>
   );
 }
+
+
+

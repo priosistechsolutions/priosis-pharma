@@ -1,91 +1,181 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Building2, FileCheck2, Globe, LockKeyhole, ShieldCheck, Stethoscope } from "lucide-react";
+import {
+  Building2,
+  FileCheck2,
+  Globe,
+  LockKeyhole,
+  ShieldCheck,
+  Stethoscope,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/useAuth";
 import { getDefaultDashboardPath } from "@/lib/rbac";
+import { fetchPublicPlatformSettings } from "@/modules/platform-settings/platformSiteService";
+import { DEFAULT_PLATFORM_SITE_CONFIG } from "@/modules/platform-settings/defaultConfig";
+import type { PlatformSiteConfig } from "@/modules/platform-settings/types";
 
-const PLATFORM_PILLARS = [
-  {
-    icon: Building2,
-    title: "Multi-Tenant Pharmacy Engine",
-    description:
-      "Manage independent retail and hospital pharmacies from a single central platform without duplicating codebases.",
-  },
-  {
-    icon: Globe,
-    title: "Server-Verified Custom Domains",
-    description:
-      "Each pharmacy runs on its own verified custom domain (e.g., medicalstore1.in) with SSL and zero cross-tenant leakage.",
-  },
-  {
-    icon: FileCheck2,
-    title: "FSDA & Regulatory Compliance",
-    description:
-      "Configurable licence, registered pharmacist, stock disclosure, and hospital PTR/PTC modules separated from platform verification.",
-  },
-  {
-    icon: LockKeyhole,
-    title: "PostgreSQL RLS Isolation",
-    description:
-      "Server-enforced Row Level Security, role-based access control, private document storage, and immutable audit logging.",
-  },
-];
+const ICONS: Record<string, LucideIcon> = {
+  building: Building2,
+  "file-check": FileCheck2,
+  globe: Globe,
+  lock: LockKeyhole,
+  shield: ShieldCheck,
+  stethoscope: Stethoscope,
+  Building2,
+  FileCheck2,
+  Globe,
+  LockKeyhole,
+  ShieldCheck,
+  Stethoscope,
+};
 
 export function PlatformLandingPage() {
   const { isAuthenticated, profile, memberships } = useAuth();
   const dashboardPath = getDefaultDashboardPath(profile, memberships);
 
+  const [config, setConfig] = useState<PlatformSiteConfig>(
+    DEFAULT_PLATFORM_SITE_CONFIG,
+  );
+
+  useEffect(() => {
+    let active = true;
+
+    fetchPublicPlatformSettings()
+      .then((publishedConfig) => {
+        if (active && publishedConfig) {
+          setConfig(publishedConfig);
+        }
+      })
+      .catch((error) => {
+        console.warn("Platform settings unavailable; using defaults.", error);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const { seo, brand } = config;
+
+    document.title = seo.title || brand.name;
+
+    const setMeta = (selector: string, attribute: string, value: string) => {
+      let element = document.querySelector<HTMLMetaElement>(selector);
+
+      if (!element) {
+        element = document.createElement("meta");
+        const [key, name] = selector.match(/\[(name|property)="([^"]+)"\]/)?.slice(1) ?? [];
+        if (!key || !name) return;
+        element.setAttribute(key, name);
+        document.head.appendChild(element);
+      }
+
+      element.setAttribute(attribute, value);
+    };
+
+    setMeta('meta[name="description"]', "content", seo.description);
+    setMeta('meta[property="og:title"]', "content", seo.title);
+    setMeta('meta[property="og:description"]', "content", seo.description);
+
+    if (seo.ogImageUrl) {
+      setMeta('meta[property="og:image"]', "content", seo.ogImageUrl);
+    }
+
+    if (brand.faviconUrl) {
+      let favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+
+      if (!favicon) {
+        favicon = document.createElement("link");
+        favicon.rel = "icon";
+        document.head.appendChild(favicon);
+      }
+
+      favicon.href = brand.faviconUrl;
+    }
+  }, [config]);
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-      <section className="rounded-2xl bg-gradient-to-br from-navy-900 via-navy-800 to-navy-950 p-8 text-white shadow-lg sm:p-12">
+      <section
+        className="rounded-2xl p-8 text-white shadow-lg sm:p-12"
+        style={{
+          background: `linear-gradient(135deg, ${config.brand.primaryColor}, ${config.brand.secondaryColor})`,
+        }}
+      >
         <div className="max-w-3xl space-y-5">
-          <Badge variant="teal" className="bg-teal-500/20 text-teal-100 border-teal-400/30">
-            PRIOSIS PHARMA • Enterprise Multi-Tenant Pharmacy Infrastructure
+          <Badge
+            variant="teal"
+            className="border-teal-400/30 bg-teal-500/20 text-teal-100"
+          >
+            {config.hero.badge || config.brand.name}
           </Badge>
+
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
-            Centralized Pharmacy Website, Domain &amp; FSDA Compliance Platform
+            {config.hero.headline}
           </h1>
+
           <p className="text-base text-slate-200 sm:text-lg">
-            Operate independently branded websites for retail and hospital pharmacies under one secure
-            PostgreSQL-isolated governance layer.
+            {config.hero.description}
           </p>
+
           <div className="flex flex-wrap gap-3 pt-2">
             {isAuthenticated ? (
               <Button asChild variant="teal" size="lg">
-                <Link to={dashboardPath}>Go to Dashboard</Link>
+                <Link to={dashboardPath}>
+                  {config.hero.primaryCtaLabel || "Go to Dashboard"}
+                </Link>
               </Button>
             ) : (
               <Button asChild variant="teal" size="lg">
-                <Link to="/login">Sign In to Console</Link>
+                <Link to="/login">
+                  {config.hero.primaryCtaLabel || "Sign In to Console"}
+                </Link>
               </Button>
             )}
+
             <Button
               asChild
               variant="outline"
               size="lg"
               className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white"
             >
-              <Link to="/login">Pharmacy Owner Portal</Link>
+              <Link to="/login">
+                {config.hero.secondaryCtaLabel || "Pharmacy Owner Portal"}
+              </Link>
             </Button>
           </div>
         </div>
       </section>
 
       <section className="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-        {PLATFORM_PILLARS.map((pillar) => {
-          const Icon = pillar.icon;
+        {config.features.map((feature) => {
+          const Icon = ICONS[feature.icon] || ShieldCheck;
+
           return (
-            <Card key={pillar.title} className="border-border/80">
+            <Card key={feature.id} className="border-border/80">
               <CardHeader>
                 <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
                   <Icon className="h-5 w-5" />
                 </div>
-                <CardTitle className="text-navy-900">{pillar.title}</CardTitle>
+                <CardTitle className="text-navy-900">
+                  {feature.title}
+                </CardTitle>
               </CardHeader>
               <CardContent>
-                <CardDescription className="leading-relaxed">{pillar.description}</CardDescription>
+                <CardDescription className="leading-relaxed">
+                  {feature.description}
+                </CardDescription>
               </CardContent>
             </Card>
           );
@@ -93,47 +183,32 @@ export function PlatformLandingPage() {
       </section>
 
       <section className="mt-12 grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2 text-teal-600">
-              <Stethoscope className="h-5 w-5" />
-              <span className="text-xs font-semibold uppercase tracking-wider">Supported Profiles</span>
-            </div>
-            <CardTitle className="text-navy-900">Retail &amp; Hospital Pharmacy Separation</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              <strong>Retail Pharmacies:</strong> Receive branded storefront sections, drug licence
-              disclosures, registered pharmacist credentials, and stock logs without irrelevant
-              hospital pricing workflows.
-            </p>
-            <p>
-              <strong>Hospital Pharmacies:</strong> Unlock configurable PTR (Price to Retailer) and
-              PTC (Price to Consumer) disclosures enforced at both database and UI boundaries.
-            </p>
-          </CardContent>
-        </Card>
+        {config.sections.map((section) => {
+          const Icon = ICONS[section.icon] || ShieldCheck;
 
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2 text-navy-900">
-              <ShieldCheck className="h-5 w-5 text-teal-600" />
-              <span className="text-xs font-semibold uppercase tracking-wider">Regulatory Integrity</span>
-            </div>
-            <CardTitle className="text-navy-900">Verified Tenant vs Official Licensing</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              Creating a pharmacy profile or verifying a custom domain on PRIOSIS PHARMA confirms
-              domain ownership and platform record status only.
-            </p>
-            <p>
-              Official FSDA licensing and regulatory approvals remain strictly governed by the
-              respective state licensing authority.
-            </p>
-          </CardContent>
-        </Card>
+          return (
+            <Card key={section.id}>
+              <CardHeader>
+                <div className="flex items-center gap-2 text-teal-600">
+                  <Icon className="h-5 w-5" />
+                  <span className="text-xs font-semibold uppercase tracking-wider">
+                    {section.eyebrow}
+                  </span>
+                </div>
+                <CardTitle className="text-navy-900">
+                  {section.title}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm text-muted-foreground">
+                {section.paragraphs.map((paragraph, index) => (
+                  <p key={`${section.id}-${index}`}>{paragraph}</p>
+                ))}
+              </CardContent>
+            </Card>
+          );
+        })}
       </section>
     </div>
   );
 }
+
