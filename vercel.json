@@ -34,7 +34,7 @@
   ],
   "functions": {
     "api/platform-homepage.ts": {
-      "includeFiles": "dist/index.html"
+      "includeFiles": "dist/spa-shell.html"
     }
   },
   "rewrites": [
@@ -56,7 +56,7 @@
     },
     {
       "source": "/(.*)",
-      "destination": "/index.html"
+      "destination": "/spa-shell.html"
     }
   ]
 }

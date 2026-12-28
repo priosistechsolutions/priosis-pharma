@@ -110,7 +110,7 @@ export default async function handler(
     return res.status(400).send("Invalid host");
   }
 
-  const templatePath = path.join(process.cwd(), "dist", "index.html");
+  const templatePath = path.join(process.cwd(), "dist", "spa-shell.html");
 
   if (requestHost !== "priosispharma.priosis.online") {
     try {

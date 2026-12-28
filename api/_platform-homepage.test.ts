@@ -63,7 +63,7 @@ describe("Vercel platform homepage SEO rendering", () => {
     const mock = createMockRes();
     await handler(req, mock.res);
 
-    const template = await readFile("dist/index.html", "utf8");
+    const template = await readFile("dist/spa-shell.html", "utf8");
 
     expect(mock.getStatus()).toBe(200);
     expect(mock.getHeader("content-type")).toContain("text/html");
@@ -140,7 +140,7 @@ describe("Vercel platform homepage SEO rendering", () => {
     const mock = createMockRes();
     await handler(req, mock.res);
 
-    const template = await readFile("dist/index.html", "utf8");
+    const template = await readFile("dist/spa-shell.html", "utf8");
 
     expect(mock.getStatus()).toBe(200);
     expect(mock.getBody()).toContain("<title>");
@@ -159,7 +159,7 @@ describe("Vercel platform homepage SEO rendering", () => {
     const mock = createMockRes();
     await handler(req, mock.res);
 
-    const template = await readFile("dist/index.html", "utf8");
+    const template = await readFile("dist/spa-shell.html", "utf8");
 
     expect(mock.getStatus()).toBe(200);
     expect(mock.getBody()).toBe(template);
