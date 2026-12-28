@@ -1,3 +1,4 @@
+
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { isSupabaseConfigured } from "@/lib/env";
 import { getSupabaseClient } from "@/services/supabaseClient";
@@ -25,21 +26,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resolveActivePharmacyId = useCallback(
     (membershipPharmacyIds: string[]): string | null => {
       if (membershipPharmacyIds.length === 0) return null;
+
       const saved =
         typeof window !== "undefined"
           ? window.sessionStorage.getItem(ACTIVE_PHARMACY_STORAGE_KEY)
           : null;
+
       if (saved && membershipPharmacyIds.includes(saved)) {
         return saved;
       }
+
       return membershipPharmacyIds[0];
     },
     []
   );
 
   const loadSessionAndProfile = useCallback(async () => {
+    console.warn(
+      "[PRIOSIS AUTH] loadSessionAndProfile START",
+      new Date().toISOString()
+    );
+
     const supabase = getSupabaseClient();
+
     if (!supabase) {
+      console.warn("[PRIOSIS AUTH] Supabase client unavailable");
+
       setState({
         ...initialAuthState,
         isLoading: false,
@@ -61,6 +73,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!session?.user) {
+        console.warn("[PRIOSIS AUTH] No active session");
+
         setState({
           ...initialAuthState,
           isLoading: false,
@@ -69,9 +83,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const { profile, memberships } = await fetchAuthenticatedUserContext(session.user.id);
+      console.warn("[PRIOSIS AUTH] Loading user context");
+
+      const { profile, memberships } = await fetchAuthenticatedUserContext(
+        session.user.id
+      );
+
       const validIds = memberships.map((m) => m.pharmacy_id);
       const activePharmacyId = resolveActivePharmacyId(validIds);
+
+      console.warn("[PRIOSIS AUTH] User context loaded");
 
       setState({
         isLoading: false,
@@ -88,7 +109,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             : null,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to initialize authentication.";
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to initialize authentication.";
+
+      console.error("[PRIOSIS AUTH] Loading failed:", message);
+
       setState({
         ...initialAuthState,
         isLoading: false,
@@ -99,6 +126,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [resolveActivePharmacyId]);
 
   useEffect(() => {
+    console.warn("[PRIOSIS AUTH] AuthProvider effect START");
+
     void loadSessionAndProfile();
 
     const supabase = getSupabaseClient();
@@ -106,23 +135,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, _session) => {
+    } = supabase.auth.onAuthStateChange((event, _session) => {
+      console.warn(
+        "[PRIOSIS AUTH EVENT]",
+        event,
+        new Date().toISOString()
+      );
+
       void loadSessionAndProfile();
     });
 
     return () => {
+      console.warn("[PRIOSIS AUTH] AuthProvider effect CLEANUP");
       subscription.unsubscribe();
     };
   }, [loadSessionAndProfile]);
 
   const setActivePharmacyId = useCallback(
     (pharmacyId: string) => {
-      const allowed = state.memberships.some((m) => m.pharmacy_id === pharmacyId && m.is_active);
+      const allowed = state.memberships.some(
+        (m) => m.pharmacy_id === pharmacyId && m.is_active
+      );
+
       if (!allowed) return;
+
       if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(ACTIVE_PHARMACY_STORAGE_KEY, pharmacyId);
+        window.sessionStorage.setItem(
+          ACTIVE_PHARMACY_STORAGE_KEY,
+          pharmacyId
+        );
       }
-      setState((prev) => ({ ...prev, activePharmacyId: pharmacyId }));
+
+      setState((prev) => ({
+        ...prev,
+        activePharmacyId: pharmacyId,
+      }));
     },
     [state.memberships]
   );
@@ -136,5 +183,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [state, loadSessionAndProfile, setActivePharmacyId]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
