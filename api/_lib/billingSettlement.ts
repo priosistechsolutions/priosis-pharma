@@ -6,7 +6,7 @@ import type {
   Pharmacy,
   Subscription,
   SubscriptionPlan,
-} from "../../src/types/database";
+} from "../../src/types/database.js";
 
 export function generateUniqueInvoiceNumber(prefix = "INV", now = new Date()): string {
   const datePart = now.toISOString().slice(0, 10).replace(/-/g, "");

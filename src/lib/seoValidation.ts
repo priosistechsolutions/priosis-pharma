@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { HOSTNAME_REGEX, isReservedPlatformDomain } from "./domainValidation";
-import type { PublicPharmacySite, WebsiteBrandingConfig } from "../types/database";
+import { HOSTNAME_REGEX, isReservedPlatformDomain } from "./domainValidation.js";
+import type { PublicPharmacySite, WebsiteBrandingConfig } from "../types/database.js";
 
 export const ALLOWED_ROBOTS_DIRECTIVES = [
   "index,follow",

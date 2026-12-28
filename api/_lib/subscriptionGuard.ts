@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { evaluateSubscriptionAccess } from "../../src/lib/billingValidation";
-import type { PlanFeatureFlags, Subscription, SubscriptionPlan } from "../../src/types/database";
+import { evaluateSubscriptionAccess } from "../../src/lib/billingValidation.js";
+import type { PlanFeatureFlags, Subscription, SubscriptionPlan } from "../../src/types/database.js";
 
 export interface SubscriptionCheckResult {
   enforced: boolean;

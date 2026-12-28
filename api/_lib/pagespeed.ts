@@ -1,4 +1,4 @@
-import type { CoreWebVitalsMetrics } from "../../src/types/database";
+import type { CoreWebVitalsMetrics } from "../../src/types/database.js";
 
 export const PAGESPEED_API_ENDPOINT =
   "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";

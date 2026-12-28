@@ -1,14 +1,14 @@
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { customDomainSchema, domainRequestSchema } from "../src/lib/domainValidation";
+import { customDomainSchema, domainRequestSchema } from "../src/lib/domainValidation.js";
 import {
   buildDnsInstructions,
   isApexHostname,
   probeHttpsCertificate,
   verifyDomainDns,
-} from "./_lib/dnsVerifier";
-import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard";
+} from "./_lib/dnsVerifier.js";
+import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard.js";
 import {
   addVercelProjectDomain,
   getVercelConfigFromEnv,
@@ -18,7 +18,7 @@ import {
   VercelApiError,
   verifyVercelProjectDomain,
   type VercelProjectDomainResponse,
-} from "./_lib/vercelDomains";
+} from "./_lib/vercelDomains.js";
 
 type AppRole = "super_admin" | "organization_admin" | "pharmacy_admin" | "pharmacy_staff";
 

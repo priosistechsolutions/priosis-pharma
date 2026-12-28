@@ -1,12 +1,12 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { createServiceClient } from "./_lib/googleOAuth";
+import { createServiceClient } from "./_lib/googleOAuth.js";
 import {
   confirmCapturedPaymentAndActivateSubscription,
   getOrDefaultBillingSettings,
   recordSubscriptionNotification,
-} from "./_lib/billingSettlement";
-import { getPaymentGatewayAdapter } from "./_lib/paymentProvider";
-import type { PaymentTransaction } from "../src/types/database";
+} from "./_lib/billingSettlement.js";
+import { getPaymentGatewayAdapter } from "./_lib/paymentProvider.js";
+import type { PaymentTransaction } from "../src/types/database.js";
 
 export const config = {
   api: {

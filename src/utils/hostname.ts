@@ -1,4 +1,4 @@
-import type { HostClassification } from "../types/tenant";
+import type { HostClassification } from "../types/tenant.js";
 
 export function normalizeHostname(rawHost: string | null | undefined): string {
   if (!rawHost) return "";

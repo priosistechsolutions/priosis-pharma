@@ -7,7 +7,7 @@ import {
   generatePkcePair,
   hashStateToken,
   parseEncryptionKey,
-} from "./tokenCrypto";
+} from "./tokenCrypto.js";
 
 export const GOOGLE_OAUTH_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";

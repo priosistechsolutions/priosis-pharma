@@ -190,9 +190,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   const actor = actorOrErr;
   const oauthConfigResult = getGoogleOAuthConfigFromEnv();
-  const safeOAuthStatus = oauthConfigResult.configured
-    ? { configured: true, missing: [] as string[] }
-    : { configured: false, missing: oauthConfigResult.missing };
+  const safeOAuthStatus = "missing" in oauthConfigResult
+    ? { configured: false, missing: oauthConfigResult.missing }
+    : { configured: true, missing: [] as string[] };
 
   if (req.method === "GET") {
     const action = typeof req.query.action === "string" ? req.query.action : "status";

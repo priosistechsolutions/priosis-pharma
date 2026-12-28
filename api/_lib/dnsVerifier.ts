@@ -1,5 +1,5 @@
 import dns from "node:dns/promises";
-import type { DnsRecordInstruction } from "../../src/types/database";
+import type { DnsRecordInstruction } from "../../src/types/database.js";
 
 export interface VercelVerificationChallenge {
   type?: string;

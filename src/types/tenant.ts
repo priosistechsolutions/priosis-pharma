@@ -1,4 +1,4 @@
-import type { ResolvedPublicTenant } from "./database";
+import type { ResolvedPublicTenant } from "./database.js";
 
 export type HostClassification = "platform" | "tenant";
 

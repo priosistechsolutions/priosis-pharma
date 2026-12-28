@@ -14,8 +14,8 @@ import {
   revokeGoogleOAuthToken,
   sanitizeInternalRedirectPath,
   writeIntegrationAuditLog,
-} from "./_lib/googleOAuth";
-import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard";
+} from "./_lib/googleOAuth.js";
+import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard.js";
 import {
   classifyGbpApiAccessState,
   GBP_OAUTH_SCOPES,
@@ -29,8 +29,8 @@ import {
   patchGbpLocation,
   patchGbpLocationAttributes,
   replyToGbpReview,
-} from "./_lib/googleBusinessProfile";
-import { decryptTokenSecret } from "./_lib/tokenCrypto";
+} from "./_lib/googleBusinessProfile.js";
+import { decryptTokenSecret } from "./_lib/tokenCrypto.js";
 import {
   evaluateLocationPharmacyMatch,
   GBP_ACCOUNT_RESOURCE_REGEX,
@@ -40,8 +40,8 @@ import {
   gbpReviewReplySchema,
   normalizeGbpAccountName,
   normalizeGbpLocationName,
-} from "../src/lib/gbpValidation";
-import type { GbpLocationSnapshot } from "../src/types/database";
+} from "../src/lib/gbpValidation.js";
+import type { GbpLocationSnapshot } from "../src/types/database.js";
 
 const UUID_SCHEMA = z.string().uuid("Select a valid pharmacy.");
 const SAFE_GBP_CONNECTION_COLUMNS =

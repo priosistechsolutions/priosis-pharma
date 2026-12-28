@@ -1,9 +1,9 @@
-import type { DomainStatus, SslStatus } from "../../src/types/database";
+import type { DomainStatus, SslStatus } from "../../src/types/database.js";
 import type {
   DnsVerificationResult,
   VercelDomainConfigResponse,
   VercelVerificationChallenge,
-} from "./dnsVerifier";
+} from "./dnsVerifier.js";
 
 export interface VercelProjectDomainResponse {
   name: string;

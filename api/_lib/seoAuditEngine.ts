@@ -1,7 +1,7 @@
 import {
   isValidCustomCanonicalUrl,
   validateStructuredDataObject,
-} from "../../src/lib/seoValidation";
+} from "../../src/lib/seoValidation.js";
 import type {
   Domain,
   Pharmacy,
@@ -10,7 +10,7 @@ import type {
   SeoIntegration,
   WebsitePage,
   WebsiteSettings,
-} from "../../src/types/database";
+} from "../../src/types/database.js";
 
 const KNOWN_PUBLIC_ROUTE_SLUGS = new Set([
   "",

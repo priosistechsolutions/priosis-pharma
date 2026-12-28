@@ -6,23 +6,23 @@ import {
   canActorManagePharmacyIntegration,
   createServiceClient,
   getPharmacyVerifiedDomains,
-} from "./_lib/googleOAuth";
-import { runGooglePageSpeedCheck } from "./_lib/pagespeed";
-import { runPharmacySeoAudit } from "./_lib/seoAuditEngine";
-import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard";
+} from "./_lib/googleOAuth.js";
+import { runGooglePageSpeedCheck } from "./_lib/pagespeed.js";
+import { runPharmacySeoAudit } from "./_lib/seoAuditEngine.js";
+import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard.js";
 import {
   isValidCustomCanonicalUrl,
   pharmacySeoSettingsSchema,
   seoPageConfigSchema,
   validateStructuredDataObject,
-} from "../src/lib/seoValidation";
+} from "../src/lib/seoValidation.js";
 import type {
   Domain,
   Pharmacy,
   SeoIntegration,
   WebsitePage,
   WebsiteSettings,
-} from "../src/types/database";
+} from "../src/types/database.js";
 
 const UUID_SCHEMA = z.string().uuid("Select a valid pharmacy.");
 const AUDIT_COOLDOWN_MS = 15 * 1000;

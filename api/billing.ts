@@ -6,14 +6,14 @@ import {
   authenticateRequest,
   canActorManagePharmacyIntegration,
   createServiceClient,
-} from "./_lib/googleOAuth";
+} from "./_lib/googleOAuth.js";
 import {
   addBillingPeriod,
   confirmCapturedPaymentAndActivateSubscription,
   getOrDefaultBillingSettings,
   recordSubscriptionNotification,
-} from "./_lib/billingSettlement";
-import { getPaymentGatewayAdapter, PaymentGatewayError } from "./_lib/paymentProvider";
+} from "./_lib/billingSettlement.js";
+import { getPaymentGatewayAdapter, PaymentGatewayError } from "./_lib/paymentProvider.js";
 import {
   billingSettingsSchema,
   calculateBillingBreakdown,
@@ -23,14 +23,14 @@ import {
   refundTransactionRequestSchema,
   subscriptionPlanSchema,
   verifyPaymentRequestSchema,
-} from "../src/lib/billingValidation";
+} from "../src/lib/billingValidation.js";
 import type {
   BillingInvoice,
   PaymentTransaction,
   Pharmacy,
   Subscription,
   SubscriptionPlan,
-} from "../src/types/database";
+} from "../src/types/database.js";
 
 const UUID_SCHEMA = z.string().uuid("Select a valid pharmacy.");
 

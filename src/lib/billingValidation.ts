@@ -4,7 +4,7 @@ import type {
   PlanFeatureFlags,
   Subscription,
   SubscriptionPlan,
-} from "../types/database";
+} from "../types/database.js";
 
 export const PLAN_CODE_REGEX = /^[a-z0-9_-]{2,40}$/;
 
