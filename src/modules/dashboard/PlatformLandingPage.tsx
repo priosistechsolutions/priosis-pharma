@@ -84,12 +84,40 @@ export function PlatformLandingPage() {
       element.setAttribute(attribute, value);
     };
 
+    const setCanonical = (url: string) => {
+      let element = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+
+      if (!element) {
+        element = document.createElement("link");
+        element.rel = "canonical";
+        document.head.appendChild(element);
+      }
+
+      element.href = url;
+    };
+
+    const canonicalUrl = "https://priosispharma.priosis.online/";
+    setCanonical(canonicalUrl);
+
     setMeta('meta[name="description"]', "content", seo.description);
-    setMeta('meta[property="og:title"]', "content", seo.title);
+    setMeta('meta[property="og:type"]', "content", "website");
+    setMeta('meta[property="og:url"]', "content", canonicalUrl);
+    setMeta('meta[property="og:title"]', "content", seo.title || brand.name);
     setMeta('meta[property="og:description"]', "content", seo.description);
+
+    setMeta('meta[name="twitter:card"]', "content", "summary_large_image");
+    setMeta('meta[name="twitter:title"]', "content", seo.title || brand.name);
+    setMeta('meta[name="twitter:description"]', "content", seo.description);
+
+    const existingOgImage = document.querySelector<HTMLMetaElement>('meta[property="og:image"]');
+    const existingTwitterImage = document.querySelector<HTMLMetaElement>('meta[name="twitter:image"]');
 
     if (seo.ogImageUrl) {
       setMeta('meta[property="og:image"]', "content", seo.ogImageUrl);
+      setMeta('meta[name="twitter:image"]', "content", seo.ogImageUrl);
+    } else {
+      existingOgImage?.remove();
+      existingTwitterImage?.remove();
     }
 
     if (brand.faviconUrl) {
