@@ -1,20 +1,20 @@
 import { onboardingSlugSchema } from "./onboardingSlugValidation.js";
 import { z } from "zod";
-import { appEnv } from "./env";
+import { appEnv } from "./env.js";
 import {
   customDomainSchema as baseCustomDomainSchema,
   domainRequestSchema,
   HOSTNAME_REGEX,
   isReservedPlatformDomain as baseIsReservedPlatformDomain,
   SLUG_REGEX,
-} from "./domainValidation";
+} from "./domainValidation.js";
 import {
   doesPropertyMatchAllowedDomains,
   doesSitemapBelongToProperty,
   gscAnalyticsQuerySchema,
   parseSearchConsoleProperty,
   searchConsolePropertySchema,
-} from "./gscValidation";
+} from "./gscValidation.js";
 import {
   evaluateLocationPharmacyMatch,
   gbpAssociateLocationSchema,
@@ -23,7 +23,7 @@ import {
   gbpReviewReplySchema,
   normalizeGbpAccountName,
   normalizeGbpLocationName,
-} from "./gbpValidation";
+} from "./gbpValidation.js";
 import {
   ALLOWED_ROBOTS_DIRECTIVES,
   ALLOWED_SCHEMA_TYPES,
@@ -33,7 +33,7 @@ import {
   pharmacySeoSettingsSchema,
   seoPageConfigSchema,
   validateStructuredDataObject,
-} from "./seoValidation";
+} from "./seoValidation.js";
 import {
   billingSettingsSchema,
   calculateBillingBreakdown,
@@ -43,7 +43,7 @@ import {
   refundTransactionRequestSchema,
   subscriptionPlanSchema,
   verifyPaymentRequestSchema,
-} from "./billingValidation";
+} from "./billingValidation.js";
 
 export {
   ALLOWED_ROBOTS_DIRECTIVES,
