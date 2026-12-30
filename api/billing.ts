@@ -27,6 +27,10 @@ import {
 } from "./_lib/onboardingIntentRecovery.js";
 
 import {
+  expireUnpaidOnboardingDraft,
+} from "./_lib/onboardingDraftExpiry.js";
+
+import {
   onboardingStatusResponseSchema,
 } from "../src/lib/onboardingIntentResponse.js";
 
@@ -265,6 +269,87 @@ export function createBillingHandler(
     );
   }
 
+
+  // Authenticated expiry of unpaid onboarding drafts.
+  if (
+    req.body?.action === "expire_onboarding_draft" ||
+    req.query.action === "expire_onboarding_draft"
+  ) {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (Object.keys(req.query).length !== 0) {
+      return res.status(400).json({
+        error: "Invalid onboarding expiry query.",
+      });
+    }
+
+    const parsed = z.object({
+      action: z.literal("expire_onboarding_draft"),
+      intentId: z.string().uuid(),
+    }).strict().safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid onboarding expiry request.",
+      });
+    }
+
+    try {
+      const rateLimit = await enforceOnboardingRateLimit(
+        admin,
+        actor.userId,
+        "expire_onboarding_draft"
+      );
+
+      if (!rateLimit.allowed) {
+        if (rateLimit.status === 429) {
+          res.setHeader(
+            "Retry-After",
+            String(rateLimit.retryAfterSeconds)
+          );
+        }
+
+        return res.status(rateLimit.status).json({
+          error: rateLimit.message,
+        });
+      }
+
+      const eligibility =
+        await checkOnboardingEligibility(admin, actor);
+
+      if (!eligibility.eligible) {
+        return res.status(eligibility.status).json({
+          error: eligibility.message,
+        });
+      }
+
+      const result = await expireUnpaidOnboardingDraft(
+        admin,
+        actor.userId,
+        parsed.data.intentId
+      );
+
+      if (!result.ok) {
+        return res.status(result.status).json({
+          error: result.message,
+        });
+      }
+
+      return res.status(200).json({
+        expired: result.expired,
+      });
+    } catch {
+      return res.status(503).json({
+        error: "Onboarding reservation could not be verified.",
+      });
+    }
+  }
 
   // Read-only recovery of the authenticated customer's onboarding intent.
   if (

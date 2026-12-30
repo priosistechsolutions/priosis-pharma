@@ -39,6 +39,7 @@ describe("Onboarding rate limit policy", () => {
     ["onboarding_status", 60],
     ["onboarding_plans", 30],
     ["create_onboarding_intent", 10],
+    ["expire_onboarding_draft", 10],
     ["onboarding_quote", 20],
     ["create_onboarding_checkout", 5],
     ["verify_onboarding_payment", 10],

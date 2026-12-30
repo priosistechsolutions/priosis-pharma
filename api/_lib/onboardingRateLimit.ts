@@ -19,6 +19,10 @@ const ONBOARDING_RATE_LIMITS = {
     maxRequests: 10,
     windowSeconds: 60,
   },
+  expire_onboarding_draft: {
+    maxRequests: 10,
+    windowSeconds: 60,
+  },
   onboarding_quote: {
     maxRequests: 20,
     windowSeconds: 60,
@@ -45,6 +49,7 @@ const actionSchema = z.enum([
   "onboarding_status",
   "onboarding_plans",
   "create_onboarding_intent",
+  "expire_onboarding_draft",
   "onboarding_quote",
   "create_onboarding_checkout",
   "verify_onboarding_payment",

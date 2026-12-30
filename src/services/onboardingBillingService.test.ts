@@ -23,6 +23,7 @@ vi.mock("@/services/supabaseClient", () => ({
 
 import {
   createOnboardingIntent,
+  expireOnboardingDraft,
   getOnboardingStatus,
 } from "./billingService";
 
@@ -732,4 +733,163 @@ describe("Onboarding Recovery Service Security", () => {
       getOnboardingStatus(ACCOUNT_ID)
     ).rejects.toThrow("Network unavailable");
   });
+});
+
+describe("Onboarding Draft Expiry Transport", () => {
+  it.each([true, false])(
+    "accepts verified expiry response %s",
+    async expired => {
+      mockResponse({ expired }, 200);
+
+      expect(
+        await expireOnboardingDraft(ACCOUNT_ID, INTENT_ID)
+      ).toEqual({ expired });
+
+      expect(mocks.fetch).toHaveBeenCalledExactlyOnceWith(
+        "/api/billing",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer test-access-token",
+          },
+          body: JSON.stringify({
+            action: "expire_onboarding_draft",
+            intentId: INTENT_ID,
+          }),
+        }
+      );
+    }
+  );
+
+  it.each([
+    null,
+    undefined,
+    [],
+    {},
+    true,
+    { expired: "true" },
+    { expired: 1 },
+    { expired: null },
+    { expired: true, activationAuthorized: true },
+    { expired: false, userId: ACCOUNT_ID },
+  ])("rejects malformed response %j", async payload => {
+    mockResponse(payload, 200);
+
+    await expect(
+      expireOnboardingDraft(ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow(
+      "Unable to verify onboarding reservation expiry."
+    );
+  });
+
+  it.each([
+    "",
+    " ",
+    "invalid-account",
+    null,
+    undefined,
+  ])("rejects invalid account %j", async account => {
+    await expect(
+      expireOnboardingDraft(account as string, INTENT_ID)
+    ).rejects.toThrow();
+
+    expect(mocks.getSession).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["", " ", "invalid", null, undefined, 123])(
+    "rejects invalid reservation ID %j",
+    async intentId => {
+      await expect(
+        expireOnboardingDraft(
+          ACCOUNT_ID,
+          intentId as string
+        )
+      ).rejects.toThrow(
+        "A valid onboarding reservation is required."
+      );
+
+      expect(mocks.getSession).not.toHaveBeenCalled();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("blocks expiry for a different account", async () => {
+    mocks.getSession.mockResolvedValue({
+      data: {
+        session: {
+          access_token: "other-account-token",
+          user: {
+            id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          },
+        },
+      },
+      error: null,
+    });
+
+    await expect(
+      expireOnboardingDraft(ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow();
+
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("blocks expiry without authentication", async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+
+    await expect(
+      expireOnboardingDraft(ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow();
+
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects a response after account switching", async () => {
+    mocks.getSession.mockResolvedValueOnce({
+      data: {
+        session: {
+          access_token: "test-access-token",
+          user: { id: ACCOUNT_ID },
+        },
+      },
+      error: null,
+    });
+
+    mocks.getSession.mockResolvedValue({
+      data: {
+        session: {
+          access_token: "other-account-token",
+          user: {
+            id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          },
+        },
+      },
+      error: null,
+    });
+
+    mockResponse({ expired: true }, 200);
+
+    await expect(
+      expireOnboardingDraft(ACCOUNT_ID, INTENT_ID)
+    ).rejects.toThrow();
+
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([400, 401, 403, 429, 503])(
+    "rejects unsuccessful HTTP response %s",
+    async status => {
+      mockResponse({
+        error: "Expiry verification failed.",
+      }, status);
+
+      await expect(
+        expireOnboardingDraft(ACCOUNT_ID, INTENT_ID)
+      ).rejects.toThrow();
+    }
+  );
 });

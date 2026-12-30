@@ -418,6 +418,53 @@ export function loadRazorpayCheckoutScript(scriptUrl: string): Promise<boolean> 
 }
 
 
+export async function expireOnboardingDraft(
+  expectedAccountId: string,
+  intentId: string
+): Promise<{ expired: boolean }> {
+  if (
+    typeof expectedAccountId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      expectedAccountId
+    )
+  ) {
+    throw new Error("A valid onboarding account is required.");
+  }
+
+  if (
+    typeof intentId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(intentId)
+  ) {
+    throw new Error("A valid onboarding reservation is required.");
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "POST",
+    {
+      action: "expire_onboarding_draft",
+      intentId,
+    },
+    expectedAccountId
+  );
+
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    Array.isArray(payload) ||
+    Object.keys(payload).length !== 1 ||
+    !("expired" in payload) ||
+    typeof payload.expired !== "boolean"
+  ) {
+    throw new Error(
+      "Unable to verify onboarding reservation expiry."
+    );
+  }
+
+  return {
+    expired: payload.expired,
+  };
+}
+
 export async function getOnboardingStatus(
   expectedAccountId: string
 ): Promise<OnboardingStatusResponse> {

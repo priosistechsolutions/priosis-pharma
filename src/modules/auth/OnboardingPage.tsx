@@ -23,6 +23,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createOnboardingIntent,
+  expireOnboardingDraft,
   getOnboardingStatus,
 } from "@/services/billingService";
 import type { OnboardingIntentResponse } from "@/lib/onboardingIntentResponse";
@@ -434,6 +435,11 @@ function OnboardingRecoveryGate(
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshLock = useRef(false);
   const hasRecoveredRequest = useRef(false);
+  const pendingExpiryIntent = useRef<{
+    accountId: string;
+    intentId: string;
+    verified: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -442,10 +448,74 @@ function OnboardingRecoveryGate(
 
     async function recover() {
       try {
-        const result = await getOnboardingStatus(accountId);
+        let result = await getOnboardingStatus(accountId);
 
         if (cancelled) {
           return;
+        }
+
+        if (
+          pendingExpiryIntent.current &&
+          pendingExpiryIntent.current.accountId !== accountId
+        ) {
+          pendingExpiryIntent.current = null;
+        }
+
+        if (result.intent !== null) {
+          hasRecoveredRequest.current = true;
+
+          if (
+            pendingExpiryIntent.current &&
+            pendingExpiryIntent.current.intentId !== result.intent.id
+          ) {
+            pendingExpiryIntent.current = null;
+          }
+
+          if (
+            result.intent.status === "draft" &&
+            Date.parse(result.intent.expiresAt) <= Date.now()
+          ) {
+            pendingExpiryIntent.current ??= {
+              accountId,
+              intentId: result.intent.id,
+              verified: false,
+            };
+          } else {
+            pendingExpiryIntent.current = null;
+          }
+        }
+
+        const pending = pendingExpiryIntent.current;
+
+        if (pending) {
+          if (!pending.verified) {
+            const expiry = await expireOnboardingDraft(
+              accountId,
+              pending.intentId
+            );
+
+            if (cancelled) {
+              return;
+            }
+
+            pending.verified = expiry.expired;
+
+            if (!expiry.expired) {
+              pendingExpiryIntent.current = null;
+            }
+          }
+
+          result = await getOnboardingStatus(accountId);
+
+          if (cancelled) {
+            return;
+          }
+
+          if (result.intent === null && pending.verified) {
+            hasRecoveredRequest.current = false;
+          }
+
+          pendingExpiryIntent.current = null;
         }
 
         if (result.intent === null) {

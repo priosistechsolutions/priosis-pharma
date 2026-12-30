@@ -34,6 +34,12 @@ const { mockCreateOnboardingIntent } = vi.hoisted(() => ({
   >(),
 }));
 
+const { mockExpireOnboardingDraft } = vi.hoisted(() => ({
+  mockExpireOnboardingDraft: vi.fn<
+    typeof import("@/services/billingService").expireOnboardingDraft
+  >(),
+}));
+
 const { mockGetOnboardingStatus } = vi.hoisted(() => ({
   mockGetOnboardingStatus: vi.fn<
     typeof import("@/services/billingService").getOnboardingStatus
@@ -79,6 +85,7 @@ vi.mock("@/services/billingService", async (importOriginal) => {
     ...original,
     getOnboardingMembershipPlans: mockGetOnboardingMembershipPlans,
     createOnboardingIntent: mockCreateOnboardingIntent,
+    expireOnboardingDraft: mockExpireOnboardingDraft,
     getOnboardingStatus: mockGetOnboardingStatus,
     getOnboardingQuote: mockGetOnboardingQuote,
     getOnboardingPaymentRecovery: mockGetOnboardingPaymentRecovery,
@@ -496,6 +503,10 @@ describe("Customer Registration and Onboarding", () => {
   beforeEach(() => {
     mockGetOnboardingMembershipPlans.mockClear();
     mockCreateOnboardingIntent.mockClear();
+    mockExpireOnboardingDraft.mockReset();
+    mockExpireOnboardingDraft.mockResolvedValue({
+      expired: false,
+    });
     mockGetOnboardingStatus.mockReset();
     mockGetOnboardingStatus.mockResolvedValue({
       intent: null,
@@ -694,7 +705,7 @@ describe("Customer Registration and Onboarding", () => {
   );
 
   it("preserves expired recovered reservations for reconciliation", async () => {
-    mockGetOnboardingStatus.mockResolvedValueOnce({
+    mockGetOnboardingStatus.mockResolvedValue({
       intent: {
         id: "33333333-3333-4333-8333-333333333333",
         planId: "11111111-1111-4111-8111-111111111111",
@@ -769,6 +780,280 @@ describe("Customer Registration and Onboarding", () => {
     };
   }
 
+  function makeExpiredRecoveryStatus() {
+    const recovery = makeRecoveryStatus();
+
+    return {
+      intent: {
+        ...recovery.intent!,
+        expiresAt: "2020-01-01T10:30:00Z",
+      },
+    };
+  }
+
+  it("opens new onboarding after verified draft expiry", async () => {
+    mockGetOnboardingStatus
+      .mockResolvedValueOnce(makeExpiredRecoveryStatus())
+      .mockResolvedValueOnce({ intent: null });
+
+    mockExpireOnboardingDraft.mockResolvedValueOnce({
+      expired: true,
+    });
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    expect(
+      await screen.findByLabelText(/^Pharmacy name/i)
+    ).toBeInTheDocument();
+
+    expect(mockExpireOnboardingDraft)
+      .toHaveBeenCalledExactlyOnceWith(
+        customerProfile.id,
+        makeExpiredRecoveryStatus().intent.id
+      );
+
+    expect(mockGetOnboardingStatus)
+      .toHaveBeenCalledTimes(2);
+
+    expect(mockCreateOnboardingIntent)
+      .not.toHaveBeenCalled();
+  });
+
+  it("preserves a draft when expiry is not authorized", async () => {
+    mockGetOnboardingStatus.mockResolvedValue(
+      makeExpiredRecoveryStatus()
+    );
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    expect(
+      await screen.findByText(/This reservation has expired/i)
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByLabelText(/^Pharmacy name/i)
+    ).not.toBeInTheDocument();
+
+    expect(mockExpireOnboardingDraft)
+      .toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks new onboarding when expiry verification fails", async () => {
+    mockGetOnboardingStatus.mockResolvedValueOnce(
+      makeExpiredRecoveryStatus()
+    );
+
+    mockExpireOnboardingDraft.mockRejectedValueOnce(
+      new Error("Private expiry failure")
+    );
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    expect(
+      await screen.findByText(/Unable to verify onboarding status/i)
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByLabelText(/^Pharmacy name/i)
+    ).not.toBeInTheDocument();
+
+    expect(
+      screen.queryByText("Private expiry failure")
+    ).not.toBeInTheDocument();
+  });
+
+  it("blocks onboarding if post-expiry status cannot be verified", async () => {
+    mockGetOnboardingStatus
+      .mockResolvedValueOnce(makeExpiredRecoveryStatus())
+      .mockRejectedValueOnce(new Error("Status unavailable"));
+
+    mockExpireOnboardingDraft.mockResolvedValueOnce({
+      expired: true,
+    });
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    expect(
+      await screen.findByText(/Unable to verify onboarding status/i)
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByLabelText(/^Pharmacy name/i)
+    ).not.toBeInTheDocument();
+  });
+
+  it("recovers after a lost expiry response", async () => {
+    const expired = makeExpiredRecoveryStatus();
+
+    mockGetOnboardingStatus
+      .mockResolvedValueOnce(expired)
+      .mockResolvedValueOnce({ intent: null })
+      .mockResolvedValueOnce({ intent: null });
+
+    mockExpireOnboardingDraft
+      .mockRejectedValueOnce(new Error("Network failure"))
+      .mockResolvedValueOnce({ expired: true });
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    await screen.findByText(/Unable to verify onboarding status/i);
+
+    expect(
+      screen.queryByLabelText(/^Pharmacy name/i)
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Retry Status Check/i })
+    );
+
+    expect(
+      await screen.findByLabelText(/^Pharmacy name/i)
+    ).toBeInTheDocument();
+
+    expect(mockExpireOnboardingDraft).toHaveBeenCalledTimes(2);
+
+    expect(mockExpireOnboardingDraft).toHaveBeenNthCalledWith(
+      2, customerProfile.id, expired.intent.id
+    );
+
+    expect(mockCreateOnboardingIntent).not.toHaveBeenCalled();
+  });
+
+  it("recovers after verified expiry and failed status refresh", async () => {
+    mockGetOnboardingStatus
+      .mockResolvedValueOnce(makeExpiredRecoveryStatus())
+      .mockRejectedValueOnce(new Error("Status unavailable"))
+      .mockResolvedValueOnce({ intent: null })
+      .mockResolvedValueOnce({ intent: null });
+
+    mockExpireOnboardingDraft.mockResolvedValueOnce({
+      expired: true,
+    });
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    await screen.findByText(/Unable to verify onboarding status/i);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Retry Status Check/i })
+    );
+
+    expect(
+      await screen.findByLabelText(/^Pharmacy name/i)
+    ).toBeInTheDocument();
+
+    expect(mockExpireOnboardingDraft).toHaveBeenCalledTimes(1);
+    expect(mockCreateOnboardingIntent).not.toHaveBeenCalled();
+  });
+
+  it("blocks an empty status when expiry is not verified", async () => {
+    mockGetOnboardingStatus
+      .mockResolvedValueOnce(makeExpiredRecoveryStatus())
+      .mockResolvedValueOnce({ intent: null });
+
+    mockExpireOnboardingDraft.mockResolvedValueOnce({
+      expired: false,
+    });
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    expect(
+      await screen.findByText(/Unable to verify onboarding status/i)
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByLabelText(/^Pharmacy name/i)
+    ).not.toBeInTheDocument();
+
+    expect(mockCreateOnboardingIntent).not.toHaveBeenCalled();
+  });
+
+  it("preserves a replacement reservation during expiry retry", async () => {
+    const replacement = makeRecoveryStatus();
+
+    mockGetOnboardingStatus
+      .mockResolvedValueOnce(makeExpiredRecoveryStatus())
+      .mockRejectedValueOnce(new Error("Status unavailable"))
+      .mockResolvedValueOnce({
+        intent: {
+          ...replacement.intent!,
+          id: "44444444-4444-4444-8444-444444444444",
+        },
+      });
+
+    mockExpireOnboardingDraft.mockResolvedValueOnce({
+      expired: true,
+    });
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    await screen.findByText(/Unable to verify onboarding status/i);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Retry Status Check/i })
+    );
+
+    expect(
+      await screen.findByText("Existing Onboarding Request")
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByText("44444444-4444-4444-8444-444444444444")
+    ).toBeInTheDocument();
+
+    expect(mockExpireOnboardingDraft).toHaveBeenCalledTimes(1);
+
+    expect(
+      screen.queryByLabelText(/^Pharmacy name/i)
+    ).not.toBeInTheDocument();
+
+    expect(mockCreateOnboardingIntent).not.toHaveBeenCalled();
+  });
+
+  it("does not expire a valid unexpired draft", async () => {
+    mockGetOnboardingStatus.mockResolvedValueOnce(
+      makeRecoveryStatus()
+    );
+
+    renderWithContexts("/onboarding", customerAuth);
+
+    await screen.findByText("Existing Onboarding Request");
+
+    expect(mockExpireOnboardingDraft)
+      .not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "pending_payment",
+    "payment_verified",
+    "provisioning",
+    "payment_failed",
+    "provisioning_failed",
+  ] as const)(
+    "never expires payment-related status %s",
+    async status => {
+      const recovery = makeExpiredRecoveryStatus();
+
+      mockGetOnboardingStatus.mockResolvedValueOnce({
+        intent: {
+          ...recovery.intent,
+          status,
+        },
+      });
+
+      renderWithContexts("/onboarding", customerAuth);
+
+      await screen.findByText("Existing Onboarding Request");
+
+      expect(mockExpireOnboardingDraft)
+        .not.toHaveBeenCalled();
+
+      expect(
+        screen.queryByLabelText(/^Pharmacy name/i)
+      ).not.toBeInTheDocument();
+    }
+  );
+
   it("displays verified pricing for a recovered draft", async () => {
     const recovery = makeRecoveryStatus();
     const intent = recovery.intent!;
@@ -832,7 +1117,7 @@ describe("Customer Registration and Onboarding", () => {
 
     mockGetOnboardingQuote.mockReset();
 
-    mockGetOnboardingStatus.mockResolvedValueOnce({
+    mockGetOnboardingStatus.mockResolvedValue({
       intent: {
         ...recovery.intent!,
         expiresAt: "2020-01-01T10:30:00Z",
