@@ -219,6 +219,40 @@ describe("Authenticated onboarding payment recovery route", () => {
     expect(mocks.discover).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, null, "", {}])(
+    "accepts normalized empty GET body %j",
+    async body => {
+      const result = await send(request, "GET", body);
+
+      expect(result.status).toBe(200);
+      expect(result.body).toEqual(response);
+      expect(mocks.discover).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    [],
+    [1],
+    "unexpected",
+    0,
+    false,
+    { activationAuthorized: true },
+    { intentId: OTHER_ID },
+  ])(
+    "rejects invalid GET body %j",
+    async body => {
+      const result = await send(request, "GET", body);
+
+      expect(result.status).toBe(400);
+      expect(result.body).toEqual({
+        error: "Invalid recovery request body.",
+      });
+
+      expect(mocks.rateLimit).not.toHaveBeenCalled();
+      expect(mocks.discover).not.toHaveBeenCalled();
+    }
+  );
+
   it("rejects GET requests containing a body", async () => {
     expect(
       (await send(request, "GET", {

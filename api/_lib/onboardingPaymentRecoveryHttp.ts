@@ -36,7 +36,20 @@ export async function handleOnboardingPaymentRecovery(
     });
   }
 
-  if (req.body !== undefined && req.body !== null && req.body !== "") {
+  const body = req.body;
+
+  // Some runtimes normalize an absent GET body to an empty object.
+  const isEmptyBody =
+    body === undefined ||
+    body === null ||
+    body === "" ||
+    (
+      typeof body === "object" &&
+      Object.getPrototypeOf(body) === Object.prototype &&
+      Reflect.ownKeys(body).length === 0
+    );
+
+  if (!isEmptyBody) {
     return res.status(400).json({
       error: "Invalid recovery request body.",
     });
