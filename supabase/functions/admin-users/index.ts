@@ -91,7 +91,24 @@ Deno.serve(async (req: Request) => {
 
     const rate = await enforceRateLimit(`admin-users:${actor.userId}`, 40, 60);
     if (!rate.allowed) {
-      return reply({ error: "Rate limit exceeded." }, 429);
+      const response = reply(
+        { error: rate.message },
+        rate.status
+      );
+
+      response.headers.set(
+        "Cache-Control",
+        "private, no-store"
+      );
+
+      if (rate.status === 429) {
+        response.headers.set(
+          "Retry-After",
+          String(rate.retryAfterSeconds)
+        );
+      }
+
+      return response;
     }
 
     const admin = createServiceRoleClient();

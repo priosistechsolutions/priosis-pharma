@@ -17,7 +17,24 @@ Deno.serve(async (req: Request) => {
     "anonymous";
   const rate = await enforceRateLimit(`tenant-resolve:${clientIp}`, 120, 60);
   if (!rate.allowed) {
-    return jsonResponse({ error: "Rate limit exceeded" }, 429);
+    const response = jsonResponse(
+      { error: rate.message },
+      rate.status
+    );
+
+    response.headers.set(
+      "Cache-Control",
+      "no-store"
+    );
+
+    if (rate.status === 429) {
+      response.headers.set(
+        "Retry-After",
+        String(rate.retryAfterSeconds)
+      );
+    }
+
+    return response;
   }
 
   const url = new URL(req.url);

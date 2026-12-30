@@ -2,9 +2,9 @@ import React, { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { LockKeyhole, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { signInWithEmailPassword } from "@/modules/auth/authService";
+import { signInWithEmailPassword, signInWithGoogle } from "@/modules/auth/authService";
 import { useAuth } from "@/hooks/useAuth";
-import { getDefaultDashboardPath } from "@/lib/rbac";
+import { getPostLoginPath } from "@/lib/rbac";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -25,20 +25,77 @@ export function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const query = new URLSearchParams(location.search);
+    const fragment = new URLSearchParams(location.hash.slice(1));
+
+    const callbackError =
+      query.get("error") ||
+      query.get("error_code") ||
+      fragment.get("error") ||
+      fragment.get("error_code");
+
+    if (!callbackError) return;
+
+    setIsGoogleSubmitting(false);
+
+    setErrorMessage(
+      callbackError === "access_denied"
+        ? "Sign-in was cancelled or denied. Please try again."
+        : "Authentication could not be completed. Please try again."
+    );
+
+    for (const key of ["error", "error_code", "error_description"]) {
+      query.delete(key);
+      fragment.delete(key);
+    }
+
+    const search = query.toString();
+    const hash = fragment.toString();
+
+    navigate(
+      {
+        pathname: location.pathname,
+        search: search ? `?${search}` : "",
+        hash: hash ? `#${hash}` : "",
+      },
+      {
+        replace: true,
+        state: location.state,
+      }
+    );
+  }, [
+    location.pathname,
+    location.search,
+    location.hash,
+    location.state,
+    navigate,
+  ]);
 
   // Redirect only after AuthContext has loaded the authenticated profile.
   useEffect(() => {
     if (isLoading || !isAuthenticated || !profile) return;
 
-    const defaultPath = getDefaultDashboardPath(profile, memberships);
+    const defaultPath = getPostLoginPath(profile, memberships);
     const requestedPath = (location.state as { from?: string } | null)?.from;
 
-    // Master Super Admin must always enter the Master Admin workspace.
+    const safeRequestedPath =
+      typeof requestedPath === "string" &&
+      /^\/portal(?:\/|$)/.test(requestedPath) &&
+      !requestedPath.includes("\\") &&
+      !requestedPath.split("/").some(
+        (segment) => segment === "." || segment === ".."
+      )
+        ? requestedPath
+        : null;
+
     const redirectTo =
-      profile.role === "super_admin"
-        ? defaultPath
-        : requestedPath || defaultPath;
+      defaultPath === "/portal"
+        ? safeRequestedPath || defaultPath
+        : defaultPath;
 
     navigate(redirectTo, { replace: true });
   }, [
@@ -50,8 +107,38 @@ export function LoginPage() {
     navigate,
   ]);
 
+  const handleGoogleSignIn = async () => {
+    if (
+      isSubmitting ||
+      isGoogleSubmitting ||
+      isLoading ||
+      isAuthenticated ||
+      !isConfigured
+    ) {
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsGoogleSubmitting(true);
+
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : "Google sign-in could not be started."
+      );
+      setIsGoogleSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+
+    if (isSubmitting || isGoogleSubmitting || isLoading || isAuthenticated || !isConfigured) {
+      return;
+    }
     setErrorMessage(null);
     setIsSubmitting(true);
 
@@ -139,11 +226,49 @@ export function LoginPage() {
           <Button
             type="submit"
             className="w-full"
-            disabled={isSubmitting || !isConfigured}
+            disabled={isSubmitting || isGoogleSubmitting || isLoading || isAuthenticated || !isConfigured}
           >
             {isSubmitting ? "Verifying session..." : "Sign In"}
           </Button>
         </form>
+
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-border" />
+          <span className="text-xs text-muted-foreground">OR</span>
+          <div className="h-px flex-1 bg-border" />
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full gap-3"
+          onClick={() => void handleGoogleSignIn()}
+          disabled={
+            isSubmitting ||
+            isGoogleSubmitting ||
+            isLoading ||
+            isAuthenticated ||
+            !isConfigured
+          }
+          aria-busy={isGoogleSubmitting}
+        >
+          <span className="text-lg font-bold text-blue-600" aria-hidden="true">
+            G
+          </span>
+          {isGoogleSubmitting
+            ? "Connecting to Google..."
+            : "Continue with Google"}
+        </Button>
+
+        <div className="mt-5 text-center text-sm text-muted-foreground">
+          New to PRIOSIS PHARMA?{" "}
+          <Link
+            to="/register"
+            className="font-medium text-teal-600 hover:underline"
+          >
+            Create Account
+          </Link>
+        </div>
 
         <div className="mt-6 flex items-center justify-center gap-2 border-t border-border pt-4 text-xs text-muted-foreground">
           <ShieldCheck className="h-4 w-4 text-teal-600" />

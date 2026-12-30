@@ -166,7 +166,15 @@ describe("Phase 9 Plan Validation, Tax Breakdown & Subscription Access Restricti
     expect(canceledBeforeEnd.hasPaidFeatureAccess).toBe(true);
   });
 
-  it("enforces server-side custom domain limits and expired blocks via checkPharmacySubscriptionLimit", async () => {
+  it.each([
+    { customCount: 0, platformCount: 1, allowed: true },
+    { customCount: 1, platformCount: 1, allowed: true },
+    { customCount: 2, platformCount: 1, allowed: false },
+    { customCount: 3, platformCount: 1, allowed: false },
+    { customCount: 2, platformCount: 0, allowed: false },
+    { customCount: 0, platformCount: 0, allowed: true },
+    { customCount: 0, platformCount: 1, allowed: false, databaseError: true },
+  ])("enforces quota with $customCount custom and $platformCount platform domains", async ({ customCount, platformCount, allowed, databaseError }) => {
     const fakeAdmin = {
       from: (table: string) => {
         if (table === "subscriptions") {
@@ -207,13 +215,51 @@ describe("Phase 9 Plan Validation, Tax Breakdown & Subscription Access Restricti
           };
         }
         if (table === "domains") {
+          const domains = [
+            ...Array.from({ length: customCount }, (_, i) => ({
+              id: `custom-${i}`,
+              domain_kind: "custom",
+            })),
+            ...Array.from({ length: platformCount }, (_, i) => ({
+              id: `platform-${i}`,
+              domain_kind: "platform_subdomain",
+            })),
+          ];
+
           return {
             select: () => ({
-              eq: () => ({
-                is: () => ({
-                  neq: async () => ({ data: [{ id: "d1" }, { id: "d2" }] }),
-                }),
-              }),
+              eq: (column: string, value: string) => {
+                expect(column).toBe("pharmacy_id");
+                expect(value).toBe("pharm-1");
+
+                return {
+                  eq: (kindColumn: string, kind: string) => {
+                    expect(kindColumn).toBe("domain_kind");
+                    expect(kind).toBe("custom");
+
+                    return {
+                      is: (archiveColumn: string, archiveValue: null) => {
+                        expect(archiveColumn).toBe("archived_at");
+                        expect(archiveValue).toBeNull();
+
+                        return {
+                          neq: async (statusColumn: string, status: string) => {
+                            expect(statusColumn).toBe("status");
+                            expect(status).toBe("removed");
+
+                            return {
+                              data: databaseError ? null : domains.filter(
+                                (domain) => domain.domain_kind === kind
+                              ),
+                              error: databaseError ? { message: "Database unavailable" } : null,
+                            };
+                          },
+                        };
+                      },
+                    };
+                  },
+                };
+              },
             }),
           };
         }
@@ -225,9 +271,19 @@ describe("Phase 9 Plan Validation, Tax Breakdown & Subscription Access Restricti
       feature: "customDomains",
       addingCustomDomain: true,
     });
-    expect(domainLimitCheck.allowed).toBe(false);
-    expect(domainLimitCheck.statusCode).toBe(403);
-    expect(domainLimitCheck.reason).toContain("domain limit reached (2/2");
+    expect(domainLimitCheck.allowed).toBe(allowed);
+
+    if (databaseError) {
+      expect(domainLimitCheck.statusCode).toBe(503);
+      expect(domainLimitCheck.reason).toContain(
+        "Unable to verify custom domain usage"
+      );
+    } else if (!allowed) {
+      expect(domainLimitCheck.statusCode).toBe(403);
+      expect(domainLimitCheck.reason).toContain(
+        `domain limit reached (${customCount}/2`
+      );
+    }
   });
 });
 

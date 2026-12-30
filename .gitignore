@@ -38,3 +38,19 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+.vercel
+.env*
+
+# PRIOSIS local backup protection
+*.dump
+*.backup
+*.backup-*
+*.seo-backup
+*-backup.txt
+/_vercel-typescript-fix-backup/
+/supabase-public-backup-*.sql
+/supabase-migrations-review.zip
+
+# Keep environment template
+!.env.example

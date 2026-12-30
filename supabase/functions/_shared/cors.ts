@@ -2,6 +2,7 @@ export const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+  "Access-Control-Expose-Headers": "Retry-After",
 };
 
 function isAllowedAdminOrigin(origin: string): boolean {
@@ -42,6 +43,7 @@ export function getCorsHeaders(
       "Vary": "Origin",
       "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
       "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+      "Access-Control-Expose-Headers": "Retry-After",
     };
   }
 
@@ -51,6 +53,7 @@ export function getCorsHeaders(
     "Vary": "Origin",
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Expose-Headers": "Retry-After",
   };
 }
 

@@ -126,6 +126,78 @@ describe("Phase 9 /api/billing & /api/billing-webhook Security, Payment Verifica
     expect(crossTenant.getStatus()).toBe(403);
   });
 
+  it.each([
+    "domains",
+    "pharmacy_members",
+    "website_settings",
+  ])("returns 503 when billing usage query fails for %s", async (failedTable) => {
+    mockGetUser.mockResolvedValue({
+      data: { user: { id: "admin-1" } },
+      error: null,
+    });
+
+    mockFrom.mockImplementation((table: string) => {
+      if (table === "profiles") {
+        return makeChain({
+          data: {
+            id: "admin-1",
+            role: "super_admin",
+            organization_id: null,
+            is_active: true,
+          },
+          error: null,
+        });
+      }
+
+      if (table === "pharmacies") {
+        return makeChain({
+          data: {
+            id: PHARM_UUID_1,
+            organization_id: null,
+            archived_at: null,
+            pharmacy_type: "retail",
+          },
+          error: null,
+        });
+      }
+
+      if (table === "billing_settings") {
+        return makeChain({
+          data: null,
+          error: null,
+        });
+      }
+
+      if (table === failedTable) {
+        return makeChain({
+          data: null,
+          error: { message: "Database unavailable" },
+        });
+      }
+
+      return makeChain({
+        data: [],
+        error: null,
+      });
+    });
+
+    const response = createMockRes();
+
+    await billingHandler(
+      {
+        method: "GET",
+        headers: { authorization: "Bearer jwt-admin" },
+        query: { pharmacyId: PHARM_UUID_1 },
+      } as unknown as VercelRequest,
+      response.res
+    );
+
+    expect(response.getStatus()).toBe(503);
+    expect(response.getBody()).toEqual({
+      error: "Unable to verify billing resource usage. Please try again later.",
+    });
+  });
+
   it("verifies HMAC signatures AND server-to-server Razorpay capture before activating subscription and generating unique invoice", async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: "owner-1" } }, error: null });
     const insertedInvoices: Array<Record<string, unknown>> = [];
@@ -251,7 +323,7 @@ describe("Phase 9 /api/billing & /api/billing-webhook Security, Payment Verifica
             return {
               select: () => ({
                 single: async () => ({
-                  data: { id: "inv-1", ...row },
+                  data: { id: "inv-1", ...row, invoice_number: "INV2627-00000001" },
                   error: null,
                 }),
               }),
@@ -365,6 +437,26 @@ describe("Phase 9 /api/billing & /api/billing-webhook Security, Payment Verifica
     expect(successRes.getStatus()).toBe(200);
     expect(insertedInvoices).toHaveLength(1);
     expect(String(insertedInvoices[0]?.invoice_number)).toMatch(/^INV-\d{8}-[A-F0-9]{6}$/);
+
+    const invoiceEvent = insertedEvents.find(
+      (event) => event.event_type === "invoice_generated"
+    );
+
+    expect(invoiceEvent).toBeDefined();
+
+    expect(invoiceEvent?.title).toBe(
+      "Invoice INV2627-00000001 Issued"
+    );
+
+    expect(invoiceEvent?.message).toContain(
+      "Paid invoice INV2627-00000001"
+    );
+
+    expect(invoiceEvent?.metadata).toMatchObject({
+      invoice_id: "inv-1",
+      invoice_number: "INV2627-00000001",
+    });
+
     expect(insertedEvents.some((e) => e.event_type === "payment_succeeded")).toBe(true);
     expect(insertedEvents.some((e) => e.event_type === "invoice_generated")).toBe(true);
   });

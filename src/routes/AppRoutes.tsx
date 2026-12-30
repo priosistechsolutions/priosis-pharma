@@ -10,6 +10,8 @@ import { OwnerLayout } from "@/layouts/OwnerLayout";
 import { AuthGuard } from "@/modules/auth/AuthGuard";
 import { AccessDeniedCard, RoleGuard } from "@/modules/auth/RoleGuard";
 import { LoginPage } from "@/modules/auth/LoginPage";
+import { RegisterPage } from "@/modules/auth/RegisterPage";
+import { OnboardingPage } from "@/modules/auth/OnboardingPage";
 import { ForgotPasswordPage } from "@/modules/auth/ForgotPasswordPage";
 import { ResetPasswordPage } from "@/modules/auth/ResetPasswordPage";
 import { PlatformLandingPage } from "@/modules/dashboard/PlatformLandingPage";
@@ -155,6 +157,15 @@ export function AppRoutes() {
 
       <Route element={<AuthLayout />}>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route
+          path="/onboarding"
+          element={
+            <AuthGuard>
+              <OnboardingPage />
+            </AuthGuard>
+          }
+        />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
       </Route>

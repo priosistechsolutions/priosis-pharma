@@ -143,10 +143,13 @@ export interface DnsRecordInstruction {
 
 export type WwwRedirectMode = "none" | "redirect_to_apex" | "redirect_to_www";
 
+export type DomainKind = "custom" | "platform_subdomain";
+
 export interface Domain {
   id: string;
   pharmacy_id: string;
   hostname: string;
+  domain_kind: DomainKind;
   is_primary: boolean;
   is_apex: boolean;
   www_redirect_mode: WwwRedirectMode;

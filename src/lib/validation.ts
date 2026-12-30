@@ -1,3 +1,4 @@
+import { onboardingSlugSchema } from "./onboardingSlugValidation.js";
 import { z } from "zod";
 import { appEnv } from "./env";
 import {
@@ -110,14 +111,16 @@ export const forgotPasswordSchema = z.object({
   email: z.string().trim().email("Enter a valid email address."),
 });
 
+export const strongPasswordSchema = z
+  .string()
+  .min(10, "Password must be at least 10 characters.")
+  .regex(/[A-Z]/, "Password must include at least one uppercase letter.")
+  .regex(/[a-z]/, "Password must include at least one lowercase letter.")
+  .regex(/[0-9]/, "Password must include at least one digit.");
+
 export const resetPasswordSchema = z
   .object({
-    password: z
-      .string()
-      .min(10, "Password must be at least 10 characters.")
-      .regex(/[A-Z]/, "Password must include at least one uppercase letter.")
-      .regex(/[a-z]/, "Password must include at least one lowercase letter.")
-      .regex(/[0-9]/, "Password must include at least one digit."),
+    password: strongPasswordSchema,
     confirmPassword: z.string(),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -125,6 +128,17 @@ export const resetPasswordSchema = z
     path: ["confirmPassword"],
   });
 
+export const registerSchema = z
+  .object({
+    fullName: z.string().trim().min(2, "Full name must be at least 2 characters.").max(120),
+    email: z.string().trim().email("Enter a valid email address."),
+    password: strongPasswordSchema,
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match.",
+    path: ["confirmPassword"],
+  });
 export const slugSchema = z
   .string()
   .trim()
@@ -483,6 +497,37 @@ export const pharmacyFormSchema = z.object({
   require_publish_approval: z.boolean().default(false),
   ptr_ptc_enabled: z.boolean().default(false),
 });
+
+export const pharmacyOnboardingSchema = pharmacyFormSchema
+  .pick({
+    pharmacy_name: true,
+    pharmacy_type: true,
+    organization_name: true,
+    owner_name: true,
+    email: true,
+    phone: true,
+    address_line1: true,
+    address_line2: true,
+    city: true,
+    district: true,
+    state: true,
+    postal_code: true,
+    country: true,
+    slug: true,
+  })
+  .extend({
+    country: z.literal("India").default("India"),
+    slug: onboardingSlugSchema,
+  })
+  .strict();
+
+export type PharmacyOnboardingInput = z.input<
+  typeof pharmacyOnboardingSchema
+>;
+
+export type PharmacyOnboardingDetails = z.output<
+  typeof pharmacyOnboardingSchema
+>;
 
 export const pharmacyProfileSelfUpdateSchema = z.object({
   pharmacy_name: z.string().trim().min(2, "Pharmacy name must be at least 2 characters.").max(140),

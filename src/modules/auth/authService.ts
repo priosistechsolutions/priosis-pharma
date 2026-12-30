@@ -1,5 +1,6 @@
 import { clientAuthRateLimiter } from "@/lib/rateLimit";
-import { loginSchema, forgotPasswordSchema, resetPasswordSchema } from "@/lib/validation";
+import { clearActivePharmacySelection } from "@/lib/activePharmacyStorage";
+import { loginSchema, forgotPasswordSchema, resetPasswordSchema, registerSchema } from "@/lib/validation";
 import { getSupabaseClient, requireSupabaseClient } from "@/services/supabaseClient";
 import { logAuditEvent } from "@/services/auditService";
 import type { PharmacyAssignment } from "@/types/auth";
@@ -7,6 +8,47 @@ import type { Profile } from "@/types/database";
 
 const AUTH_MAX_ATTEMPTS = 8;
 const AUTH_WINDOW_MS = 60_000;
+
+export async function signUpWithEmailPassword(fullName: string, email: string, password: string, confirmPassword: string): Promise<{
+  userId: string;
+  email: string;
+  needsEmailConfirmation: boolean;
+}> {
+  const parsed = registerSchema.safeParse({ fullName, email, password, confirmPassword });
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? "Invalid registration details.");
+  }
+
+  const rate = clientAuthRateLimiter.check(
+    `register:${parsed.data.email.toLowerCase()}`,
+    5,
+    10 * 60_000
+  );
+  if (!rate.allowed) {
+    const seconds = Math.ceil(rate.retryAfterMs / 1000);
+    throw new Error(`Too many registration attempts. Please retry in ${seconds} seconds.`);
+  }
+
+  const supabase = requireSupabaseClient();
+  const { data, error } = await supabase.auth.signUp({
+    email: parsed.data.email,
+    password: parsed.data.password,
+    options: {
+      data: { full_name: parsed.data.fullName },
+      emailRedirectTo: `${window.location.origin}/onboarding`,
+    },
+  });
+
+  if (error || !data.user) {
+    throw new Error(error?.message ?? "Registration could not be completed.");
+  }
+
+  return {
+    userId: data.user.id,
+    email: data.user.email ?? parsed.data.email,
+    needsEmailConfirmation: !data.session,
+  };
+}
 
 export async function signInWithEmailPassword(email: string, password: string): Promise<{
   userId: string;
@@ -50,22 +92,64 @@ export async function signInWithEmailPassword(email: string, password: string): 
   };
 }
 
-export async function signOutCurrentUser(): Promise<void> {
-  const supabase = getSupabaseClient();
-  if (!supabase) return;
+export async function signInWithGoogle(): Promise<void> {
+  const rate = clientAuthRateLimiter.check(
+    "login:google",
+    5,
+    60_000
+  );
 
-  await logAuditEvent({
-    action: "auth.sign_out",
-    resourceType: "session",
+  if (!rate.allowed) {
+    const seconds = Math.ceil(rate.retryAfterMs / 1000);
+    throw new Error(
+      `Too many Google sign-in attempts. Please retry in ${seconds} seconds.`
+    );
+  }
+
+  const supabase = requireSupabaseClient();
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: `${window.location.origin}/login`,
+      queryParams: {
+        prompt: "select_account",
+      },
+    },
   });
 
-  const { error } = await supabase.auth.signOut();
-  if (typeof window !== "undefined") {
-    window.sessionStorage.removeItem("priosis_active_pharmacy_id");
+  if (error) {
+    throw new Error(error.message || "Google sign-in could not be started.");
   }
+}
+
+export async function signOutCurrentUser(): Promise<void> {
+  const supabase = getSupabaseClient();
+
+  if (!supabase) {
+    clearActivePharmacySelection();
+    return;
+  }
+
+  try {
+    await logAuditEvent({
+      action: "auth.sign_out",
+      resourceType: "session",
+    });
+  } catch {
+    console.warn(
+      "[auth] Unable to record sign-out audit event."
+    );
+  }
+
+  const { error } = await supabase.auth.signOut();
+
   if (error) {
     throw new Error(error.message);
   }
+
+  // AuthProvider handles preference cleanup on SIGNED_OUT.
+  // Avoid clearing another account's selection here.
 }
 
 export async function requestPasswordReset(email: string): Promise<void> {

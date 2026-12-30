@@ -79,6 +79,281 @@ describe("Vercel /api/domains Authorization, Duplicate Prevention & Validation",
     delete process.env.VERCEL_PROJECT_ID;
   });
 
+  it.each([
+    { hostname: "city-pharmacy.priosis.online", kind: "platform_subdomain" },
+    { hostname: "city-pharmacy.priosis.online", kind: "custom" },
+    { hostname: "priosis.online", kind: "custom" },
+    { hostname: "*.priosis.online", kind: "custom" },
+    { hostname: "citypharmacy.in", kind: undefined },
+    { hostname: "citypharmacy.in", kind: "unknown" },
+  ])("protects domain deletion: $hostname ($kind)", async ({ hostname, kind }) => {
+    vi.stubEnv("VERCEL_API_TOKEN", "test-vercel-token");
+    vi.stubEnv("VERCEL_PROJECT_ID", "test-project-id");
+
+    const fetchMock = vi.fn().mockRejectedValue(
+      new Error("Unexpected external request")
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      mockGetUser.mockResolvedValueOnce({
+        data: { user: { id: "super-1" } },
+        error: null,
+      });
+
+      const domainChain = makeChain({
+        data: {
+          id: "dom-protected",
+          pharmacy_id: "pharmacy-1",
+          hostname,
+          domain_kind: kind,
+          vercel_domain_id: "vercel-domain-1",
+        },
+        error: null,
+      });
+
+      mockFrom
+        .mockReturnValueOnce(
+          makeChain({
+            data: {
+              id: "super-1",
+              role: "super_admin",
+              organization_id: null,
+              is_active: true,
+            },
+            error: null,
+          })
+        )
+        .mockReturnValueOnce(domainChain);
+
+      const response = createMockRes();
+
+      await handler(
+        {
+          method: "DELETE",
+          headers: { authorization: "Bearer valid-jwt" },
+          query: { domainId: "dom-protected" },
+        } as unknown as VercelRequest,
+        response.res
+      );
+
+      expect(response.getStatus()).toBe(403);
+
+      expect(response.getBody()).toEqual({
+        error: "Platform-managed domains cannot be removed through the custom domain API.",
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(domainChain.update).not.toHaveBeenCalled();
+      expect(mockFrom).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("allows super admin to remove a valid custom domain", async () => {
+    vi.stubEnv("VERCEL_API_TOKEN", "test-vercel-token");
+    vi.stubEnv("VERCEL_PROJECT_ID", "test-project-id");
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      mockGetUser.mockResolvedValueOnce({
+        data: { user: { id: "super-1" } },
+        error: null,
+      });
+
+      const domain = {
+        id: "dom-custom",
+        pharmacy_id: "pharmacy-1",
+        hostname: "citypharmacy.in",
+        domain_kind: "custom",
+        vercel_domain_id: "vercel-domain-1",
+        status: "active",
+      };
+
+      const updateChain = makeChain({
+        data: {
+          ...domain,
+          status: "removed",
+          is_primary: false,
+        },
+        error: null,
+      });
+
+      mockFrom
+        .mockReturnValueOnce(
+          makeChain({
+            data: {
+              id: "super-1",
+              role: "super_admin",
+              organization_id: null,
+              is_active: true,
+            },
+            error: null,
+          })
+        )
+        .mockReturnValueOnce(
+          makeChain({ data: domain, error: null })
+        )
+        .mockReturnValueOnce(updateChain)
+        .mockReturnValueOnce(
+          makeChain({ data: null, error: null })
+        );
+
+      const response = createMockRes();
+
+      await handler(
+        {
+          method: "DELETE",
+          headers: { authorization: "Bearer valid-jwt" },
+          query: { domainId: domain.id },
+        } as unknown as VercelRequest,
+        response.res
+      );
+
+      expect(response.getStatus()).toBe(200);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      expect(fetchMock.mock.calls[0][0]).toContain(
+        "/domains/citypharmacy.in"
+      );
+
+      expect(fetchMock.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ method: "DELETE" })
+      );
+
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "removed",
+          is_primary: false,
+          archived_at: expect.any(String),
+        })
+      );
+
+      expect(response.getBody()).toEqual({
+        domain: expect.objectContaining({
+          id: domain.id,
+          status: "removed",
+        }),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    { scenario: "missing configuration", configured: false, upstreamStatus: 0, expected: 503 },
+    { scenario: "Vercel rate limit", configured: true, upstreamStatus: 429, expected: 502 },
+    { scenario: "Vercel server error", configured: true, upstreamStatus: 500, expected: 502 },
+    { scenario: "network failure", configured: true, upstreamStatus: 0, expected: 502 },
+  ])("preserves domain on $scenario", async ({
+    configured,
+    upstreamStatus,
+    expected,
+  }) => {
+    vi.stubEnv(
+      "VERCEL_API_TOKEN",
+      configured ? "test-vercel-token" : ""
+    );
+
+    vi.stubEnv(
+      "VERCEL_PROJECT_ID",
+      configured ? "test-project-id" : ""
+    );
+
+    const fetchMock = vi.fn();
+
+    if (upstreamStatus === 0) {
+      fetchMock.mockRejectedValue(new Error("Network failure"));
+    } else {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: upstreamStatus,
+        json: async () => ({
+          error: {
+            code: "upstream_error",
+            message: "Vercel request failed",
+          },
+        }),
+      });
+    }
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      mockGetUser.mockResolvedValueOnce({
+        data: { user: { id: "super-1" } },
+        error: null,
+      });
+
+      const domainChain = makeChain({
+        data: {
+          id: "dom-custom",
+          pharmacy_id: "pharmacy-1",
+          hostname: "citypharmacy.in",
+          domain_kind: "custom",
+          vercel_domain_id: "vercel-domain-1",
+          status: "active",
+        },
+        error: null,
+      });
+
+      mockFrom
+        .mockReturnValueOnce(
+          makeChain({
+            data: {
+              id: "super-1",
+              role: "super_admin",
+              organization_id: null,
+              is_active: true,
+            },
+            error: null,
+          })
+        )
+        .mockReturnValueOnce(domainChain);
+
+      const response = createMockRes();
+
+      await handler(
+        {
+          method: "DELETE",
+          headers: { authorization: "Bearer valid-jwt" },
+          query: { domainId: "dom-custom" },
+        } as unknown as VercelRequest,
+        response.res
+      );
+
+      expect(response.getStatus()).toBe(expected);
+
+      expect(response.getBody()).toEqual({
+        error: configured
+          ? "Unable to confirm Vercel domain removal. Please try again later."
+          : "Domain removal is temporarily unavailable because Vercel is not configured.",
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(
+        configured ? 1 : 0
+      );
+
+      expect(domainChain.update).not.toHaveBeenCalled();
+      expect(mockFrom).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("rejects unauthenticated requests with 401", async () => {
     const req = { method: "POST", headers: {}, query: {}, body: {} } as unknown as VercelRequest;
     const mock = createMockRes();

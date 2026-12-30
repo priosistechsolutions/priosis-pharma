@@ -119,6 +119,7 @@ export async function checkPharmacySubscriptionLimit(
       .from("domains")
       .select("id")
       .eq("pharmacy_id", pharmacyId)
+      .eq("domain_kind", "custom")
       .is("archived_at", null)
       .neq("status", "removed");
 

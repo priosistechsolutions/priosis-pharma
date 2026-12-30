@@ -1,3 +1,4 @@
+import { canRemoveCustomDomain, getDomainOwnershipLabel } from "@/lib/domainLifecycle";
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -141,6 +142,12 @@ export function DomainManagerPage() {
   const handleConfirmAction = async () => {
     if (!confirmAction) return;
     const { mode, domain } = confirmAction;
+
+    if (mode === "remove" && !canRemoveCustomDomain(domain)) {
+      setConfirmAction(null);
+      toast.error("This domain is protected from custom domain removal.");
+      return;
+    }
     setConfirmAction(null);
 
     try {
@@ -337,6 +344,9 @@ export function DomainManagerPage() {
                           {domain.hostname}
                         </Link>
                         {domain.is_primary ? <Badge variant="teal">Primary</Badge> : null}
+                        <Badge variant="outline">
+                          {getDomainOwnershipLabel(domain)}
+                        </Badge>
                       </div>
                       <div className="text-xs text-muted-foreground">
                         {domain.pharmacy?.pharmacy_name ?? domain.pharmacy_id}
@@ -397,6 +407,12 @@ export function DomainManagerPage() {
                           size="icon"
                           variant="ghost"
                           aria-label={`Remove ${domain.hostname}`}
+                          disabled={!canRemoveCustomDomain(domain)}
+                          title={
+                            canRemoveCustomDomain(domain)
+                              ? "Remove custom domain"
+                              : "Protected domain"
+                          }
                           onClick={() => setConfirmAction({ mode: "remove", domain })}
                         >
                           <Trash2 className="h-4 w-4 text-destructive" />

@@ -1,3 +1,4 @@
+import { canRemoveCustomDomain, getDomainOwnershipLabel } from "@/lib/domainLifecycle";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { CheckCircle2, Power, Star, Trash2 } from "lucide-react";
@@ -82,6 +83,15 @@ export function DomainDetailsPage() {
   const handleConfirm = async () => {
     if (!bundle || !confirmMode) return;
     const mode = confirmMode;
+
+    if (
+      mode === "remove" &&
+      !canRemoveCustomDomain(bundle.domain)
+    ) {
+      setConfirmMode(null);
+      toast.error("This domain is protected from custom domain removal.");
+      return;
+    }
     setConfirmMode(null);
 
     try {
@@ -118,6 +128,9 @@ export function DomainDetailsPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {domain.is_primary ? <Badge variant="teal">Primary Domain</Badge> : null}
+            <Badge variant="outline">
+              {getDomainOwnershipLabel(domain)}
+            </Badge>
             {!domain.is_primary && domain.vercel_verified ? (
               <Button variant="outline" size="sm" onClick={() => void handleSetPrimary()}>
                 <Star className="h-4 w-4" />
@@ -135,7 +148,17 @@ export function DomainDetailsPage() {
                 Activate Domain
               </Button>
             ) : null}
-            <Button variant="destructive" size="sm" onClick={() => setConfirmMode("remove")}>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={!canRemoveCustomDomain(domain)}
+              title={
+                canRemoveCustomDomain(domain)
+                  ? "Remove custom domain"
+                  : "Protected domain"
+              }
+              onClick={() => setConfirmMode("remove")}
+            >
               <Trash2 className="h-4 w-4" />
               Remove
             </Button>

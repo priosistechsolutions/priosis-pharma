@@ -28,6 +28,10 @@ vi.mock("@/services/billingService", () => ({
   cancelPharmacySubscription: vi.fn(),
   markBillingNotificationsRead: vi.fn(),
   loadRazorpayCheckoutScript: vi.fn(),
+  createOnboardingCheckout: vi.fn(),
+  verifyOnboardingPayment: vi.fn(),
+  getOnboardingPaymentRecovery: vi.fn(),
+  reconcileOnboardingPayment: vi.fn(),
 }));
 
 const platformTenant: TenantContextValue = {

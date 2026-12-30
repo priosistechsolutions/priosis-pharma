@@ -63,7 +63,7 @@ export const billingSettingsSchema = z.object({
     .string()
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z0-9-]{2,12}$/, "Invoice prefix must be 2-12 uppercase alphanumeric characters.")
+    .regex(/^[A-Z0-9]{2,3}$/, "Invoice prefix must contain 2-3 uppercase letters or digits.")
     .default("INV"),
   notes: z.string().trim().max(400).nullable().optional(),
 });

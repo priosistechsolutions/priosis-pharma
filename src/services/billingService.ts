@@ -1,4 +1,58 @@
+import {
+  assertBillingSessionCurrent,
+  assertBillingSessionToken,
+  type BillingSessionAuthorization,
+} from "@/lib/billingSessionAuthorization";
+
+import {
+  onboardingPaymentReconciliationInputSchema,
+  onboardingPaymentReconciliationRequestSchema,
+  onboardingPaymentReconciliationResponseSchema,
+  type OnboardingPaymentReconciliationInput,
+  type OnboardingPaymentReconciliationResponse,
+} from "../lib/onboardingPaymentReconciliation";
+import { z as reconciliationZod } from "zod";
+
+import {
+  onboardingPaymentRecoveryRequestSchema,
+  onboardingPaymentRecoveryResponseSchema,
+  type OnboardingPaymentRecoveryResponse,
+} from "@/lib/onboardingPaymentRecovery";
+import { z as recoveryZod } from "zod";
+
+import { z } from "zod";
+import {
+  onboardingQuoteResponseSchema,
+  confirmedOnboardingCheckoutRequestSchema,
+  confirmedOnboardingCheckoutResponseSchema,
+  type ConfirmedOnboardingCheckoutResponse,
+} from "@/lib/onboardingCheckoutValidation";
+
+import {
+  onboardingPriceConsentSchema,
+  type OnboardingPriceConsent,
+} from "@/lib/onboardingPriceConsent";
+
+import {
+  onboardingPaymentVerificationInputSchema,
+  onboardingPaymentVerificationRequestSchema,
+  onboardingPaymentVerificationResponseSchema,
+  type OnboardingPaymentVerificationResponse,
+} from "@/lib/onboardingPaymentVerificationValidation";
+
 import { requireSupabaseClient } from "@/services/supabaseClient";
+import {
+  createOnboardingIntentSchema,
+  type CreateOnboardingIntentInput,
+} from "@/lib/onboardingIntentValidation";
+
+import {
+  onboardingIntentResponseSchema,
+  onboardingStatusResponseSchema,
+  type OnboardingIntentResponse,
+  type OnboardingStatusResponse,
+} from "@/lib/onboardingIntentResponse";
+import type { OnboardingPlansResponse } from "@/types/onboarding";
 import type { EvaluatedSubscriptionAccess } from "@/lib/billingValidation";
 import type {
   BillingInvoice,
@@ -94,7 +148,17 @@ export interface CreatedCheckoutOrderResponse {
   };
 }
 
-async function getBearerToken(): Promise<string> {
+async function getBearerToken(
+  expectedAccountId?: string,
+  authorization?: BillingSessionAuthorization
+): Promise<string> {
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId ?? ""
+    );
+  }
+
   const supabase = requireSupabaseClient();
   const {
     data: { session },
@@ -104,14 +168,39 @@ async function getBearerToken(): Promise<string> {
   if (error || !session?.access_token) {
     throw new Error("Active authenticated session is required for billing operations.");
   }
+  if (
+    expectedAccountId !== undefined &&
+    (
+      !expectedAccountId.trim() ||
+      session.user?.id !== expectedAccountId
+    )
+  ) {
+    throw new Error(
+      "The authenticated account has changed. Please sign in again."
+    );
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionToken(
+      authorization,
+      expectedAccountId ?? "",
+      session.access_token
+    );
+  }
+
   return session.access_token;
 }
 
 async function callBillingApi<T>(
   method: "GET" | "POST",
-  queryOrBody: Record<string, unknown>
+  queryOrBody: Record<string, unknown>,
+  expectedAccountId?: string,
+  authorization?: BillingSessionAuthorization
 ): Promise<T> {
-  const token = await getBearerToken();
+  const token = await getBearerToken(
+    expectedAccountId,
+    authorization
+  );
 
   let url = "/api/billing";
   let body: string | undefined;
@@ -128,6 +217,14 @@ async function callBillingApi<T>(
     body = JSON.stringify(queryOrBody);
   }
 
+  if (authorization !== undefined) {
+    assertBillingSessionToken(
+      authorization,
+      expectedAccountId ?? "",
+      token
+    );
+  }
+
   const response = await fetch(url, {
     method,
     headers: {
@@ -138,6 +235,25 @@ async function callBillingApi<T>(
   });
 
   const payload = (await response.json().catch(() => ({}))) as { error?: string } & T;
+
+  // Reject responses belonging to a previous account or session.
+  if (
+    expectedAccountId !== undefined ||
+    authorization !== undefined
+  ) {
+    await getBearerToken(
+      expectedAccountId,
+      authorization
+    );
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId ?? ""
+    );
+  }
+
   if (!response.ok) {
     throw new Error(payload.error || `Billing API failed with HTTP ${response.status}.`);
   }
@@ -299,4 +415,394 @@ export function loadRazorpayCheckoutScript(scriptUrl: string): Promise<boolean> 
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+}
+
+
+export async function getOnboardingStatus(
+  expectedAccountId: string
+): Promise<OnboardingStatusResponse> {
+  if (
+    typeof expectedAccountId !== "string" ||
+    !expectedAccountId.trim()
+  ) {
+    throw new Error("An onboarding account is required.");
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "GET",
+    {
+      action: "onboarding_status",
+    },
+    expectedAccountId
+  );
+
+  const response =
+    onboardingStatusResponseSchema.safeParse(payload);
+
+  if (!response.success) {
+    throw new Error(
+      "Unable to verify the existing onboarding status. Please try again."
+    );
+  }
+
+  return response.data;
+}
+
+export async function getOnboardingMembershipPlans(
+  pharmacyType: PharmacyType,
+  expectedAccountId: string
+): Promise<OnboardingPlansResponse> {
+  if (
+    typeof expectedAccountId !== "string" ||
+    !expectedAccountId.trim()
+  ) {
+    throw new Error("An onboarding account is required.");
+  }
+
+  return callBillingApi<OnboardingPlansResponse>("GET", {
+    action: "onboarding_plans",
+    pharmacyType,
+  }, expectedAccountId);
+}
+
+export async function createOnboardingIntent(
+  input: CreateOnboardingIntentInput,
+  expectedAccountId: string
+): Promise<OnboardingIntentResponse> {
+  const request = createOnboardingIntentSchema.safeParse(input);
+
+  if (!request.success) {
+    throw new Error("Invalid onboarding request.");
+  }
+
+  if (
+    typeof expectedAccountId !== "string" ||
+    !expectedAccountId.trim()
+  ) {
+    throw new Error("An onboarding account is required.");
+  }
+
+  const payload = await callBillingApi<unknown>("POST", {
+    action: "create_onboarding_intent",
+    ...request.data,
+  }, expectedAccountId);
+
+  const response =
+    onboardingIntentResponseSchema.safeParse(payload);
+
+  if (!response.success) {
+    throw new Error(
+      "Unable to verify the onboarding response. Please try again."
+    );
+  }
+
+  const { intent } = response.data;
+
+  if (
+    intent.planId.toLowerCase() !==
+      request.data.planId.toLowerCase() ||
+    intent.billingCycle !== request.data.billingCycle ||
+    intent.pharmacyType !==
+      request.data.pharmacyDetails.pharmacy_type ||
+    intent.requestedSlug !==
+      request.data.pharmacyDetails.slug
+  ) {
+    throw new Error(
+      "The onboarding response does not match your request."
+    );
+  }
+
+  return response.data;
+}
+
+
+export async function getOnboardingQuote(
+  intentId: string,
+  expectedAccountId: string,
+  authorization?: BillingSessionAuthorization
+): Promise<z.infer<typeof onboardingQuoteResponseSchema>> {
+  const uuidSchema = z.string().uuid();
+
+  if (
+    !uuidSchema.safeParse(intentId).success ||
+    !uuidSchema.safeParse(expectedAccountId).success
+  ) {
+    throw new Error("Invalid onboarding quote request.");
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "GET",
+    {
+      action: "onboarding_quote",
+      intentId,
+    },
+    expectedAccountId,
+    authorization
+  );
+
+  const response =
+    onboardingQuoteResponseSchema.safeParse(payload);
+
+  if (
+    !response.success ||
+    response.data.intentId.toLowerCase() !==
+      intentId.toLowerCase()
+  ) {
+    throw new Error(
+      "Unable to verify membership pricing."
+    );
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId
+    );
+  }
+
+  return response.data;
+}
+
+
+export async function createOnboardingCheckout(
+  consent: OnboardingPriceConsent,
+  expectedAccountId: string,
+  authorization: BillingSessionAuthorization
+): Promise<ConfirmedOnboardingCheckoutResponse> {
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+  const accepted =
+    onboardingPriceConsentSchema.safeParse(consent);
+
+  if (
+    !accepted.success ||
+    !z.string().uuid().safeParse(expectedAccountId).success
+  ) {
+    throw new Error("Invalid onboarding checkout request.");
+  }
+
+  const request =
+    confirmedOnboardingCheckoutRequestSchema.safeParse({
+      action: "create_onboarding_checkout",
+      ...accepted.data,
+    });
+
+  if (!request.success) {
+    throw new Error("Invalid onboarding checkout request.");
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "POST",
+    request.data,
+    expectedAccountId,
+    authorization
+  );
+
+  const response =
+    confirmedOnboardingCheckoutResponseSchema.safeParse(payload);
+
+  if (
+    !response.success ||
+    response.data.intentId.toLowerCase() !==
+      accepted.data.intentId.toLowerCase() ||
+    response.data.checkout.amountInPaise !==
+      accepted.data.acceptedAmountInPaise ||
+    response.data.checkout.currency !==
+      accepted.data.currency
+  ) {
+    throw new Error(
+      "Unable to verify the checkout response. Refresh your onboarding status before continuing."
+    );
+  }
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  return response.data;
+}
+
+export async function verifyOnboardingPayment(
+  input: z.infer<typeof onboardingPaymentVerificationInputSchema>,
+  expectedAccountId: string,
+  authorization: BillingSessionAuthorization
+): Promise<OnboardingPaymentVerificationResponse> {
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+  const parsed =
+    onboardingPaymentVerificationInputSchema.safeParse(input);
+
+  if (
+    !parsed.success ||
+    !z.string().uuid().safeParse(expectedAccountId).success
+  ) {
+    throw new Error("Invalid payment verification request.");
+  }
+
+  const request =
+    onboardingPaymentVerificationRequestSchema.safeParse({
+      action: "verify_onboarding_payment",
+      ...parsed.data,
+    });
+
+  if (!request.success) {
+    throw new Error("Invalid payment verification request.");
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "POST",
+    request.data,
+    expectedAccountId,
+    authorization
+  );
+
+  const response =
+    onboardingPaymentVerificationResponseSchema.safeParse(payload);
+
+  if (
+    !response.success ||
+    response.data.intentId.toLowerCase() !==
+      parsed.data.intentId.toLowerCase() ||
+    response.data.attemptId.toLowerCase() !==
+      parsed.data.attemptId.toLowerCase()
+  ) {
+    throw new Error(
+      "Unable to verify the payment response. Refresh your onboarding status before continuing."
+    );
+  }
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  return response.data;
+}
+
+// Read-only recovery of the authenticated customer's stored payment status.
+// This response does not authorize checkout or pharmacy activation.
+export async function getOnboardingPaymentRecovery(
+  intentId: string,
+  expectedAccountId: string,
+  authorization?: BillingSessionAuthorization
+): Promise<OnboardingPaymentRecoveryResponse> {
+  const account =
+    recoveryZod.string().uuid().safeParse(expectedAccountId);
+
+  const request =
+    onboardingPaymentRecoveryRequestSchema.safeParse({
+      action: "onboarding_payment_status",
+      intentId,
+    });
+
+  if (!account.success || !request.success) {
+    throw new Error("Invalid payment recovery request.");
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "GET",
+    request.data,
+    account.data,
+    authorization
+  );
+
+  const response =
+    onboardingPaymentRecoveryResponseSchema.safeParse(payload);
+
+  if (
+    !response.success ||
+    response.data.intentId.toLowerCase() !==
+      request.data.intentId.toLowerCase()
+  ) {
+    throw new Error("Payment status could not be verified.");
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId
+    );
+  }
+
+  return response.data;
+}
+
+export async function reconcileOnboardingPayment(
+  input: OnboardingPaymentReconciliationInput,
+  expectedAccountId: string,
+  authorization: BillingSessionAuthorization
+): Promise<OnboardingPaymentReconciliationResponse> {
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+  if (
+    !reconciliationZod.string().uuid()
+      .safeParse(expectedAccountId).success
+  ) {
+    throw new Error(
+      "Payment reconciliation is not authorized."
+    );
+  }
+
+  const validatedInput =
+    onboardingPaymentReconciliationInputSchema
+      .safeParse(input);
+
+  if (!validatedInput.success) {
+    throw new Error(
+      "Invalid payment reconciliation request."
+    );
+  }
+
+  const request =
+    onboardingPaymentReconciliationRequestSchema
+      .safeParse({
+        ...validatedInput.data,
+        action: "reconcile_onboarding_payment",
+      });
+
+  if (!request.success) {
+    throw new Error(
+      "Invalid payment reconciliation request."
+    );
+  }
+
+  const payload = await callBillingApi(
+    "POST",
+    request.data,
+    expectedAccountId,
+    authorization
+  );
+
+  const response =
+    onboardingPaymentReconciliationResponseSchema
+      .safeParse(payload);
+
+  if (
+    !response.success ||
+    response.data.intentId.toLowerCase() !==
+      request.data.intentId.toLowerCase() ||
+    response.data.attemptId.toLowerCase() !==
+      request.data.attemptId.toLowerCase()
+  ) {
+    throw new Error(
+      "Payment reconciliation could not be verified."
+    );
+  }
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  return response.data;
 }

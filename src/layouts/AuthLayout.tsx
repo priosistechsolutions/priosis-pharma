@@ -1,8 +1,10 @@
-import { Link, Outlet } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { ConfigBanner } from "@/components/common/StatusBadge";
 
 export function AuthLayout() {
+  const { pathname } = useLocation();
+  const isOnboarding = /^\/onboarding\/?$/.test(pathname);
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <ConfigBanner />
@@ -27,7 +29,7 @@ export function AuthLayout() {
         </div>
       </header>
       <main className="flex flex-1 items-center justify-center px-4 py-12">
-        <div className="w-full max-w-md">
+        <div className={isOnboarding ? "w-full max-w-5xl" : "w-full max-w-md"}>
           <Outlet />
         </div>
       </main>

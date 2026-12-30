@@ -78,6 +78,7 @@ const samplePharmacy: Pharmacy = {
 };
 
 const sampleDomain: Domain = {
+  domain_kind: "custom",
   id: "dom-1",
   pharmacy_id: "pharm-1",
   hostname: "citycare.in",
@@ -172,6 +173,104 @@ describe("Phase 4 UI — Master Domain Manager & Owner Domain Interface", () => 
       auditLogs: [],
     });
   });
+
+  const ownershipCases = [
+    {
+      hostname: "city-care.priosis.online",
+      kind: "platform_subdomain",
+      label: "Platform managed",
+      removable: false,
+    },
+    {
+      hostname: "legacy.priosis.online",
+      kind: "custom",
+      label: "Platform managed",
+      removable: false,
+    },
+    {
+      hostname: "citycare.in",
+      kind: "custom",
+      label: "Custom domain",
+      removable: true,
+    },
+    {
+      hostname: "unknown-citycare.in",
+      kind: undefined,
+      label: "Ownership unconfirmed",
+      removable: false,
+    },
+  ] as const;
+
+  it.each(ownershipCases)(
+    "enforces Manager removal policy for $hostname",
+    async ({ hostname, kind, label, removable }) => {
+      const domain = {
+        ...sampleDomain,
+        hostname,
+        domain_kind: kind,
+      };
+
+      mockListDomains.mockResolvedValue([domain]);
+
+      renderRoute("/admin/domains");
+
+      const removeButton = await screen.findByRole("button", {
+        name: `Remove ${hostname}`,
+      });
+
+      expect(screen.getByText(label, { exact: true }))
+        .toBeInTheDocument();
+
+      if (removable) {
+        expect(removeButton).toBeEnabled();
+      } else {
+        expect(removeButton).toBeDisabled();
+      }
+
+      expect(removeButton).toHaveAttribute(
+        "title",
+        removable ? "Remove custom domain" : "Protected domain"
+      );
+    }
+  );
+
+  it.each(ownershipCases)(
+    "enforces Details removal policy for $hostname",
+    async ({ hostname, kind, label, removable }) => {
+      const domain = {
+        ...sampleDomain,
+        hostname,
+        domain_kind: kind,
+      };
+
+      mockGetDomainDetailsBundle.mockResolvedValue({
+        domain,
+        pharmacy: samplePharmacy,
+        verifications: [],
+        auditLogs: [],
+      });
+
+      renderRoute("/admin/domains/dom-1");
+
+      const removeButton = await screen.findByRole("button", {
+        name: "Remove",
+      });
+
+      expect(screen.getByText(label, { exact: true }))
+        .toBeInTheDocument();
+
+      if (removable) {
+        expect(removeButton).toBeEnabled();
+      } else {
+        expect(removeButton).toBeDisabled();
+      }
+
+      expect(removeButton).toHaveAttribute(
+        "title",
+        removable ? "Remove custom domain" : "Protected domain"
+      );
+    }
+  );
 
   it("renders Master Admin Domain Manager with domain and SSL status badges", async () => {
     renderRoute("/admin/domains");

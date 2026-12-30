@@ -275,6 +275,13 @@ export function MasterBillingDashboardPage() {
   };
 
   const handleSaveSettings = async () => {
+    const normalizedInvoicePrefix = invoicePrefix.trim().toUpperCase();
+
+    if (!/^[A-Z0-9]{2,3}$/.test(normalizedInvoicePrefix)) {
+      toast.error("Invoice prefix must contain 2-3 uppercase letters or digits.");
+      return;
+    }
+
     setSavingSettings(true);
     try {
       await updatePlatformBillingSettings({
@@ -284,7 +291,7 @@ export function MasterBillingDashboardPage() {
         tax_rate_percent: Number(taxRate) || 0,
         tax_registration_number: taxRegNo.trim() || null,
         seller_legal_name: sellerName.trim() || "PRIOSIS PHARMA",
-        invoice_prefix: invoicePrefix.trim().toUpperCase() || "INV",
+        invoice_prefix: normalizedInvoicePrefix,
       });
       toast.success("Billing, grace period, and tax configuration saved.");
       await loadData();
@@ -762,9 +769,13 @@ export function MasterBillingDashboardPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="bs-invoice-prefix">Invoice Number Prefix</Label>
+                <Label htmlFor="bs-invoice-prefix">Invoice Number Prefix (2-3 letters or digits)</Label>
                 <Input
                   id="bs-invoice-prefix"
+                  minLength={2}
+                  maxLength={3}
+                  pattern="[A-Z0-9]{2,3}"
+                  placeholder="INV"
                   value={invoicePrefix}
                   onChange={(e) => setInvoicePrefix(e.target.value.toUpperCase())}
                 />

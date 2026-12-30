@@ -325,16 +325,25 @@ export async function confirmCapturedPaymentAndActivateSubscription(
       .single();
 
     if (invErr) throw new Error(invErr.message);
+    if (
+      !insertedInvoice ||
+      typeof insertedInvoice.invoice_number !== "string" ||
+      !insertedInvoice.invoice_number.trim()
+    ) {
+      throw new Error("Database did not return a valid invoice number.");
+    }
+
     invoice = insertedInvoice;
+    const issuedInvoiceNumber = insertedInvoice.invoice_number;
 
     await recordSubscriptionNotification(admin, {
       pharmacyId: tx.pharmacy_id,
       subscriptionId: activeSubscription.id,
       eventType: "invoice_generated",
-      title: `Invoice ${invoiceNumber} Issued`,
-      message: `Paid invoice ${invoiceNumber} for INR ${Number(tx.total_amount).toFixed(2)} is ready for download.`,
+      title: `Invoice ${issuedInvoiceNumber} Issued`,
+      message: `Paid invoice ${issuedInvoiceNumber} for INR ${Number(tx.total_amount).toFixed(2)} is ready for download.`,
       severity: "info",
-      metadata: { invoice_id: invoice.id, invoice_number: invoiceNumber },
+      metadata: { invoice_id: invoice.id, invoice_number: issuedInvoiceNumber },
     });
   }
 

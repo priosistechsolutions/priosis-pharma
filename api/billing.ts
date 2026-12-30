@@ -1,4 +1,52 @@
+import {
+  resolveOnboardingGatewayRuntime,
+} from "./_lib/onboardingGatewayRuntime.js";
+
+import {
+  handleOnboardingPaymentReconciliation,
+} from "./_lib/onboardingPaymentReconciliationHttp.js";
+
+import {
+  handleOnboardingPaymentRecovery,
+} from "./_lib/onboardingPaymentRecoveryHttp.js";
+
+import {
+  handleOnboardingPaymentVerification,
+} from "./_lib/onboardingPaymentVerificationHttp.js";
+
+import {
+  handleOnboardingCheckout,
+} from "./_lib/onboardingCheckoutHttp.js";
+
+import {
+  enforceOnboardingRateLimit,
+} from "./_lib/onboardingRateLimit.js";
+
+import {
+  recoverActiveOnboardingIntent,
+} from "./_lib/onboardingIntentRecovery.js";
+
+import {
+  onboardingStatusResponseSchema,
+} from "../src/lib/onboardingIntentResponse.js";
+
+import {
+  onboardingQuoteRequestSchema,
+  onboardingQuoteResponseSchema,
+} from "../src/lib/onboardingCheckoutValidation.js";
+
+import {
+  prepareOnboardingCheckout,
+} from "./_lib/onboardingCheckoutPreparation.js";
+
 import crypto from "node:crypto";
+import { createOnboardingIntent } from "./_lib/onboardingIntentCreation.js";
+import { createOnboardingIntentSchema } from "../src/lib/onboardingIntentValidation.js";
+import { checkOnboardingEligibility } from "./_lib/onboardingEligibility.js";
+import {
+  onboardingMembershipPlanSchema,
+  onboardingPlansResponseSchema,
+} from "../src/lib/onboardingValidation.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -57,7 +105,31 @@ async function writeBillingAuditLog(
   });
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export type OnboardingCheckoutDependencies = {
+  credentials: unknown;
+  transport: Parameters<typeof handleOnboardingCheckout>[5];
+};
+
+export function createBillingHandler(
+  onboardingCheckout?: OnboardingCheckoutDependencies
+) {
+  return async function handler(
+    req: VercelRequest,
+    res: VercelResponse
+  ) {
+  // Billing responses contain private account and subscription information.
+  res.setHeader("Cache-Control", "private, no-store");
+
+  // Reject ambiguous query actions instead of falling back to owner billing.
+  if (
+    req.query.action !== undefined &&
+    typeof req.query.action !== "string"
+  ) {
+    return res.status(400).json({
+      error: "Invalid billing action.",
+    });
+  }
+
   let admin: SupabaseClient;
   try {
     admin = createServiceClient();
@@ -72,6 +144,482 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(actorOrErr.status).json({ error: actorOrErr.message });
   }
   const actor = actorOrErr;
+
+  // Authenticated payment reconciliation.
+  // Disabled by default until gateway integration is approved.
+  if (
+    req.body?.action === "reconcile_onboarding_payment" ||
+    req.query.action === "reconcile_onboarding_payment"
+  ) {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (Object.keys(req.query).length !== 0) {
+      return res.status(400).json({
+        error: "Invalid payment reconciliation query.",
+      });
+    }
+
+    if (!onboardingCheckout) {
+      return res.status(503).json({
+        error: "Payment reconciliation is temporarily unavailable.",
+      });
+    }
+
+    return handleOnboardingPaymentReconciliation(
+      req,
+      res,
+      admin,
+      actor,
+      onboardingCheckout.credentials,
+      onboardingCheckout.transport
+    );
+  }
+
+  // Read-only payment recovery for the authenticated owner.
+  // Stored payment status never authorizes checkout or activation.
+  if (
+    req.query.action === "onboarding_payment_status" ||
+    req.body?.action === "onboarding_payment_status"
+  ) {
+    return handleOnboardingPaymentRecovery(
+      req,
+      res,
+      admin,
+      actor
+    );
+  }
+
+  if (
+    req.body?.action === "verify_onboarding_payment" ||
+    req.query.action === "verify_onboarding_payment"
+  ) {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (Object.keys(req.query).length !== 0) {
+      return res.status(400).json({
+        error: "Invalid payment verification query.",
+      });
+    }
+
+    if (!onboardingCheckout) {
+      return res.status(503).json({
+        error: "Payment verification is temporarily unavailable.",
+      });
+    }
+
+    return handleOnboardingPaymentVerification(
+      req,
+      res,
+      admin,
+      actor,
+      onboardingCheckout.credentials,
+      onboardingCheckout.transport
+    );
+  }
+
+
+  // Authenticated onboarding checkout.
+  // Disabled by default until payment integration is approved.
+  if (
+    req.body?.action === "create_onboarding_checkout" ||
+    req.query.action === "create_onboarding_checkout"
+  ) {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (Object.keys(req.query).length !== 0) {
+      return res.status(400).json({
+        error: "Invalid checkout query.",
+      });
+    }
+
+    if (!onboardingCheckout) {
+      return res.status(503).json({
+        error: "Onboarding checkout is temporarily unavailable.",
+      });
+    }
+
+    return handleOnboardingCheckout(
+      req,
+      res,
+      admin,
+      actor,
+      onboardingCheckout.credentials,
+      onboardingCheckout.transport
+    );
+  }
+
+
+  // Read-only recovery of the authenticated customer's onboarding intent.
+  if (
+    req.method === "GET" &&
+    req.query.action === "onboarding_status"
+  ) {
+    res.setHeader("Cache-Control", "private, no-store");
+
+    const query = z.object({
+      action: z.literal("onboarding_status"),
+    }).strict().safeParse(req.query);
+
+    if (!query.success) {
+      return res.status(400).json({
+        error: "Invalid onboarding status request.",
+      });
+    }
+
+    const rateLimit = await enforceOnboardingRateLimit(
+      admin,
+      actor.userId,
+      "onboarding_status"
+    );
+
+    if (!rateLimit.allowed) {
+      if (rateLimit.status === 429) {
+        res.setHeader(
+          "Retry-After",
+          String(rateLimit.retryAfterSeconds)
+        );
+      }
+
+      return res.status(rateLimit.status).json({
+        error: rateLimit.message,
+      });
+    }
+
+    const unavailable = {
+      error: "Existing onboarding status could not be verified.",
+    };
+
+    try {
+      const eligibility =
+        await checkOnboardingEligibility(admin, actor);
+
+      if (!eligibility.eligible) {
+        return res.status(eligibility.status).json({
+          error: eligibility.message,
+        });
+      }
+
+      const result = await recoverActiveOnboardingIntent(
+        admin,
+        actor.userId
+      );
+
+      if (!result.ok) {
+        return res.status(result.status).json({
+          error: result.message,
+        });
+      }
+
+      const intent = result.intent;
+
+      if (
+        intent &&
+        intent.user_id.toLowerCase() !==
+          actor.userId.toLowerCase()
+      ) {
+        return res.status(503).json(unavailable);
+      }
+
+      const response = onboardingStatusResponseSchema.safeParse({
+        intent: intent === null
+          ? null
+          : {
+              id: intent.id,
+              planId: intent.plan_id,
+              pharmacyType: intent.pharmacy_type,
+              billingCycle: intent.billing_cycle,
+              requestedSlug: intent.requested_slug,
+              status: intent.status,
+              expiresAt: intent.expires_at,
+            },
+      });
+
+      if (!response.success) {
+        return res.status(503).json(unavailable);
+      }
+
+      return res.status(200).json(response.data);
+    } catch {
+      return res.status(503).json(unavailable);
+    }
+  }
+
+  // Read-only membership discovery for eligible new customers.
+  if (
+    req.method === "GET" &&
+    req.query.action === "onboarding_plans"
+  ) {
+    res.setHeader("Cache-Control", "private, no-store");
+
+    const pharmacyType = z
+      .enum(["retail", "hospital"])
+      .safeParse(req.query.pharmacyType);
+
+    if (!pharmacyType.success) {
+      return res.status(400).json({
+        error: "Select a valid pharmacy type.",
+      });
+    }
+
+    const rateLimit = await enforceOnboardingRateLimit(
+      admin,
+      actor.userId,
+      "onboarding_plans"
+    );
+
+    if (!rateLimit.allowed) {
+      if (rateLimit.status === 429) {
+        res.setHeader(
+          "Retry-After",
+          String(rateLimit.retryAfterSeconds)
+        );
+      }
+
+      return res.status(rateLimit.status).json({
+        error: rateLimit.message,
+      });
+    }
+
+    const eligibility = await checkOnboardingEligibility(admin, actor);
+
+    if (!eligibility.eligible) {
+      return res.status(eligibility.status).json({
+        error: eligibility.message,
+      });
+    }
+
+    try {
+      const { data, error } = await admin
+        .from("subscription_plans")
+        .select(
+          "id,code,name,description,monthly_price_inr,annual_price_inr,trial_days,max_custom_domains,max_staff_members,max_websites,max_storage_mb,support_level,supported_pharmacy_types,feature_flags,features,sort_order,is_active"
+        )
+        .eq("is_active", true)
+        .order("sort_order", { ascending: true })
+        .order("monthly_price_inr", { ascending: true });
+
+      if (error || !Array.isArray(data)) {
+        return res.status(503).json({
+          error: "Membership plans are temporarily unavailable.",
+        });
+      }
+
+      const databasePlanSchema = onboardingMembershipPlanSchema.extend({
+        is_active: z.boolean(),
+      });
+
+      const parsedRows = z.array(databasePlanSchema).safeParse(data);
+
+      if (!parsedRows.success) {
+        return res.status(503).json({
+          error: "Membership plans are temporarily unavailable.",
+        });
+      }
+
+      const plans = parsedRows.data.filter(
+        (plan) =>
+          plan.is_active &&
+          plan.supported_pharmacy_types.includes(pharmacyType.data)
+      );
+
+      const response = onboardingPlansResponseSchema.safeParse({
+        pharmacyType: pharmacyType.data,
+        plans,
+      });
+
+      if (!response.success) {
+        return res.status(503).json({
+          error: "Membership plans are temporarily unavailable.",
+        });
+      }
+
+      return res.status(200).json(response.data);
+    } catch {
+      return res.status(503).json({
+        error: "Membership plans are temporarily unavailable.",
+      });
+    }
+  }
+  // Authenticated customer onboarding, independent of payment gateway.
+  if (
+    req.method === "POST" &&
+    req.body?.action === "create_onboarding_intent"
+  ) {
+    res.setHeader("Cache-Control", "private, no-store");
+
+    const parsed = createOnboardingIntentSchema.extend({
+      action: z.literal("create_onboarding_intent"),
+    }).strict().safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid onboarding request.",
+      });
+    }
+
+    const rateLimit = await enforceOnboardingRateLimit(
+      admin,
+      actor.userId,
+      "create_onboarding_intent"
+    );
+
+    if (!rateLimit.allowed) {
+      if (rateLimit.status === 429) {
+        res.setHeader(
+          "Retry-After",
+          String(rateLimit.retryAfterSeconds)
+        );
+      }
+
+      return res.status(rateLimit.status).json({
+        error: rateLimit.message,
+      });
+    }
+
+    const { action: _action, ...request } = parsed.data;
+
+    const result = await createOnboardingIntent(
+      admin,
+      actor,
+      request
+    );
+
+    if (!result.ok) {
+      return res.status(result.status).json({
+        error: result.message,
+      });
+    }
+
+    return res.status(result.created ? 201 : 200).json({
+      created: result.created,
+      intent: {
+        id: result.intent.id,
+        planId: result.intent.plan_id,
+        pharmacyType: result.intent.pharmacy_type,
+        billingCycle: result.intent.billing_cycle,
+        requestedSlug: result.intent.requested_slug,
+        status: result.intent.status,
+        expiresAt: result.intent.expires_at,
+      },
+    });
+  }
+
+  // Read-only authoritative onboarding checkout quote.
+  if (
+    req.query.action === "onboarding_quote"
+  ) {
+    if (req.method !== "GET") {
+      res.setHeader("Allow", "GET");
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    const parsed =
+      onboardingQuoteRequestSchema.safeParse(req.query);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid checkout quote request.",
+      });
+    }
+
+    const rateLimit = await enforceOnboardingRateLimit(
+      admin,
+      actor.userId,
+      "onboarding_quote"
+    );
+
+    if (!rateLimit.allowed) {
+      if (rateLimit.status === 429) {
+        res.setHeader(
+          "Retry-After",
+          String(rateLimit.retryAfterSeconds)
+        );
+      }
+
+      return res.status(rateLimit.status).json({
+        error: rateLimit.message,
+      });
+    }
+
+    try {
+      const result = await prepareOnboardingCheckout(
+        admin,
+        actor,
+        parsed.data.intentId
+      );
+
+      if (!result.ok) {
+        return res.status(result.status).json({
+          error: result.message,
+        });
+      }
+
+      const pricing = result.pricing;
+
+      if (
+        result.intentId.toLowerCase() !==
+          parsed.data.intentId.toLowerCase() ||
+        !Number.isSafeInteger(pricing.amountInPaise) ||
+        pricing.amountInPaise <= 0 ||
+        pricing.amountInPaise > 9999999999 ||
+        pricing.currency !== "INR"
+      ) {
+        return res.status(503).json({
+          error: "Checkout quote could not be verified.",
+        });
+      }
+
+      const response = onboardingQuoteResponseSchema.safeParse({
+        intentId: result.intentId,
+        pricing: {
+          planId: pricing.planId,
+          planCode: pricing.planCode,
+          planName: pricing.planName,
+          billingCycle: pricing.billingCycle,
+          currency: pricing.currency,
+          taxEnabled: pricing.taxEnabled,
+          taxRatePercent: pricing.taxRatePercent,
+          subtotalAmount: pricing.subtotalAmount,
+          discountAmount: pricing.discountAmount,
+          taxableAmount: pricing.taxableAmount,
+          taxAmount: pricing.taxAmount,
+          totalAmount: pricing.totalAmount,
+          amountInPaise: pricing.amountInPaise,
+        },
+      });
+      if (!response.success) {
+        return res.status(503).json({
+          error: "Checkout quote could not be verified.",
+        });
+      }
+
+      return res.status(200).json(response.data);
+    } catch {
+      return res.status(503).json({
+        error: "Checkout quote is temporarily unavailable.",
+      });
+    }
+  }
+
   const gateway = getPaymentGatewayAdapter();
   const gatewayStatus = gateway.getConfigStatus();
 
@@ -269,6 +817,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .from("domains")
         .select("id")
         .eq("pharmacy_id", pharmacyId)
+        .eq("domain_kind", "custom")
         .is("archived_at", null)
         .neq("status", "removed"),
       admin
@@ -285,6 +834,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (!pharmRes.data) {
       return res.status(404).json({ error: "Pharmacy not found." });
+    }
+
+    if (
+      domainsRes.error ||
+      staffRes.error ||
+      websitesRes.error ||
+      !Array.isArray(domainsRes.data) ||
+      !Array.isArray(staffRes.data) ||
+      !Array.isArray(websitesRes.data)
+    ) {
+      return res.status(503).json({
+        error: "Unable to verify billing resource usage. Please try again later.",
+      });
     }
 
     const pharmacy = pharmRes.data as Pharmacy;
@@ -1140,4 +1702,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   return res.status(400).json({ error: "Unsupported billing action." });
+  };
 }
+
+const onboardingGatewayRuntime =
+  resolveOnboardingGatewayRuntime(
+    {
+      enabled:
+        process.env.ONBOARDING_PAYMENT_TEST_ENABLED,
+
+      environment:
+        process.env.VERCEL_ENV === "development" &&
+        process.env.NODE_ENV === "development"
+          ? "development"
+          : undefined,
+
+      keyId:
+        process.env.ONBOARDING_RAZORPAY_TEST_KEY_ID,
+
+      keySecret:
+        process.env.ONBOARDING_RAZORPAY_TEST_KEY_SECRET,
+    },
+    (url, init) => fetch(url, init)
+  );
+
+export default createBillingHandler(
+  onboardingGatewayRuntime
+);

@@ -4,14 +4,14 @@ import { ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfigBanner } from "@/components/common/StatusBadge";
 import { useAuth } from "@/hooks/useAuth";
-import { getDefaultDashboardPath } from "@/lib/rbac";
+import { getPostLoginPath } from "@/lib/rbac";
 import { fetchPublicPlatformSettings } from "@/modules/platform-settings/platformSiteService";
 import { DEFAULT_PLATFORM_SITE_CONFIG } from "@/modules/platform-settings/defaultConfig";
 import type { PlatformSiteConfig } from "@/modules/platform-settings/types";
 
 export function PublicPlatformLayout() {
   const { isAuthenticated, profile, memberships } = useAuth();
-  const dashboardPath = getDefaultDashboardPath(profile, memberships);
+  const dashboardPath = getPostLoginPath(profile, memberships);
 
   const [config, setConfig] = useState<PlatformSiteConfig>(
     DEFAULT_PLATFORM_SITE_CONFIG,

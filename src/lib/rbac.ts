@@ -231,6 +231,35 @@ export function getDefaultDashboardPath(
   return "/unauthorized";
 }
 
+export function canEnterOnboarding(
+  profile: Profile | null | undefined,
+  memberships: PharmacyAssignment[]
+): boolean {
+  return Boolean(
+    profile?.is_active &&
+    profile.role === "pharmacy_staff" &&
+    !profile.organization_id &&
+    memberships.length === 0
+  );
+}
+
+export function getPostLoginPath(
+  profile: Profile | null | undefined,
+  memberships: PharmacyAssignment[]
+): string {
+  const defaultPath = getDefaultDashboardPath(profile, memberships);
+
+  if (defaultPath !== "/unauthorized") {
+    return defaultPath;
+  }
+
+  if (canEnterOnboarding(profile, memberships)) {
+    return "/onboarding";
+  }
+
+  return "/unauthorized";
+}
+
 export function formatRoleLabel(role: AppRole): string {
   switch (role) {
     case "super_admin":

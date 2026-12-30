@@ -1,3 +1,4 @@
+import { canRemoveCustomDomain } from "../src/lib/domainLifecycle.js";
 import crypto from "node:crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -538,8 +539,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(404).json({ error: "Domain not found." });
     }
 
-    if (vercelConfig && domainRow.vercel_domain_id) {
-      await removeVercelProjectDomain(vercelConfig, domainRow.hostname).catch(() => undefined);
+    if (!canRemoveCustomDomain(domainRow)) {
+      return res.status(403).json({
+        error: "Platform-managed domains cannot be removed through the custom domain API.",
+      });
+    }
+
+    if (domainRow.vercel_domain_id) {
+      if (!vercelConfig) {
+        return res.status(503).json({
+          error: "Domain removal is temporarily unavailable because Vercel is not configured.",
+        });
+      }
+
+      try {
+        await removeVercelProjectDomain(
+          vercelConfig,
+          domainRow.hostname
+        );
+      } catch {
+        return res.status(502).json({
+          error: "Unable to confirm Vercel domain removal. Please try again later.",
+        });
+      }
     }
 
     const now = new Date().toISOString();

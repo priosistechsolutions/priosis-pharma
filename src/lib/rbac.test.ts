@@ -5,6 +5,8 @@ import {
   canAccessOwnerPortal,
   canManagePharmacy,
   getDefaultDashboardPath,
+  canEnterOnboarding,
+  getPostLoginPath,
   hasPermission,
 } from "@/lib/rbac";
 import type { PharmacyAssignment } from "@/types/auth";
@@ -92,5 +94,64 @@ describe("RBAC and Tenant Isolation", () => {
     expect(hasPermission("pharmacy_admin", "website:publish")).toBe(true);
     expect(hasPermission("pharmacy_staff", "website:publish")).toBe(false);
     expect(hasPermission("pharmacy_staff", "document:upload")).toBe(true);
+  });
+});
+
+describe("Customer Onboarding Navigation", () => {
+  it("preserves Master Admin dashboard routing", () => {
+    const profile = makeProfile({ role: "super_admin" });
+
+    expect(getPostLoginPath(profile, [])).toBe("/admin");
+    expect(canEnterOnboarding(profile, [])).toBe(false);
+  });
+
+  it("preserves authorized pharmacy member routing", () => {
+    const profile = makeProfile({ role: "pharmacy_admin" });
+    const memberships = [makeMembership()];
+
+    expect(getPostLoginPath(profile, memberships)).toBe("/portal");
+    expect(canEnterOnboarding(profile, memberships)).toBe(false);
+  });
+
+  it("routes active unaffiliated accounts to onboarding", () => {
+    const profile = makeProfile();
+
+    expect(canEnterOnboarding(profile, [])).toBe(true);
+    expect(getPostLoginPath(profile, [])).toBe("/onboarding");
+    expect(getDefaultDashboardPath(profile, [])).toBe("/unauthorized");
+    expect(canAccessOwnerPortal(profile, [])).toBe(false);
+  });
+
+  it("blocks inactive accounts from onboarding", () => {
+    const profile = makeProfile({ is_active: false });
+
+    expect(canEnterOnboarding(profile, [])).toBe(false);
+    expect(getPostLoginPath(profile, [])).toBe("/unauthorized");
+  });
+
+  it("blocks missing profiles from onboarding", () => {
+    expect(canEnterOnboarding(null, [])).toBe(false);
+    expect(getPostLoginPath(null, [])).toBe("/unauthorized");
+    expect(getPostLoginPath(undefined, [])).toBe("/unauthorized");
+  });
+
+  it("blocks organization-affiliated staff from onboarding", () => {
+    const profile = makeProfile({ organization_id: "org-1" });
+
+    expect(canEnterOnboarding(profile, [])).toBe(false);
+    expect(getPostLoginPath(profile, [])).not.toBe("/onboarding");
+  });
+
+  it("blocks accounts with existing inactive memberships from onboarding", () => {
+    const profile = makeProfile();
+    const memberships = [
+      makeMembership({
+        role: "pharmacy_staff",
+        is_active: false,
+      }),
+    ];
+
+    expect(canEnterOnboarding(profile, memberships)).toBe(false);
+    expect(getPostLoginPath(profile, memberships)).toBe("/unauthorized");
   });
 });
