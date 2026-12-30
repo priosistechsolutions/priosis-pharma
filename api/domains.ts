@@ -8,6 +8,7 @@ import {
   isApexHostname,
   probeHttpsCertificate,
   verifyDomainDns,
+  type VercelDomainConfigResponse,
 } from "./_lib/dnsVerifier.js";
 import { checkPharmacySubscriptionLimit } from "./_lib/subscriptionGuard.js";
 import {
@@ -275,7 +276,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const dnsResult = await verifyDomainDns(domainRow.hostname, domainRow.verification_token);
       let vercelDomain: VercelProjectDomainResponse | null = null;
-      let vercelDomainConfig = null;
+      let vercelDomainConfig: VercelDomainConfigResponse | null = null;
       let vercelError: string | null = null;
       let httpsAvailable = false;
 
