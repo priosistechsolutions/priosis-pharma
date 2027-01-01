@@ -378,6 +378,7 @@ function OnboardingWorkspace({
               )}
                   accountId={accountId}
                   intentId={intentResponse.intent.id}
+              pharmacyName={intentResponse.intent.pharmacyName}
                   planId={intentResponse.intent.planId}
                   billingCycle={intentResponse.intent.billingCycle}
                   expiresAt={intentResponse.intent.expiresAt}
@@ -736,6 +737,7 @@ function OnboardingRecoveryGate(
               )}
               accountId={accountId}
               intentId={intent.id}
+              pharmacyName={intent.pharmacyName}
               planId={intent.planId}
               billingCycle={intent.billingCycle}
               expiresAt={intent.expiresAt}

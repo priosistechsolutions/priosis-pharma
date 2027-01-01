@@ -24,7 +24,8 @@ type Props = Pick<
   "intentId" |
   "planId" |
   "billingCycle" |
-  "expiresAt"
+  "expiresAt" |
+  "pharmacyName"
 > & {
   paymentTransport?: Parameters<
     typeof useOnboardingPaymentWorkspace
@@ -45,6 +46,7 @@ export function OnboardingPaymentWorkspace({
   planId,
   billingCycle,
   expiresAt,
+  pharmacyName,
   paymentTransport = null,
   checkoutLoader = null,
   reconciliationTransport = null,
@@ -74,6 +76,7 @@ export function OnboardingPaymentWorkspace({
         planId={planId}
         billingCycle={billingCycle}
         expiresAt={expiresAt}
+        pharmacyName={pharmacyName}
         checkoutEnabled={checkout.checkoutEnabled}
         checkoutBusy={checkout.busy}
         onContinueToPayment={

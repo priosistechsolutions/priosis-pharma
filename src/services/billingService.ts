@@ -1,4 +1,22 @@
 import {
+  membershipReviewRequestSchema,
+  membershipReviewResponseSchema,
+  type MembershipReviewStatus,
+  type MembershipReviewResponse,
+} from "@/lib/membershipEnquiryReviewValidation";
+
+import {
+  masterMembershipEnquiryQuerySchema,
+  masterMembershipEnquiryResponseSchema,
+  type MasterMembershipEnquiryResponse,
+} from "@/lib/masterMembershipEnquiryValidation";
+import {
+  createMembershipEnquiryRequestSchema,
+  membershipEnquiryResponseSchema,
+  type MembershipEnquiryResponse,
+} from "@/lib/membershipEnquiryValidation";
+
+import {
   assertBillingSessionCurrent,
   assertBillingSessionToken,
   type BillingSessionAuthorization,
@@ -563,6 +581,79 @@ export async function createOnboardingIntent(
 }
 
 
+// Submit an unpaid membership enquiry.
+// This does not verify payment or activate a subscription.
+export async function createMembershipEnquiry(
+  intentId: string,
+  expectedAmountInPaise: number,
+  expectedAccountId: string,
+  authorization?: BillingSessionAuthorization
+): Promise<MembershipEnquiryResponse> {
+  const account = z.string().uuid().safeParse(expectedAccountId);
+
+  const request =
+    createMembershipEnquiryRequestSchema.safeParse({
+      action: "create_membership_enquiry",
+      intentId,
+      expectedAmountInPaise,
+    });
+
+  if (!account.success || !request.success) {
+    throw new Error("Invalid membership enquiry request.");
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      account.data
+    );
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "POST",
+    request.data,
+    account.data,
+    authorization
+  );
+
+  const response =
+    membershipEnquiryResponseSchema.safeParse(payload);
+
+  if (!response.success) {
+    throw new Error(
+      "Membership enquiry could not be verified."
+    );
+  }
+
+  const enquiry = response.data;
+
+  if (
+    enquiry.intentId.toLowerCase() !==
+      request.data.intentId.toLowerCase() ||
+    enquiry.amountInPaise !==
+      request.data.expectedAmountInPaise ||
+    !Number.isFinite(Date.parse(enquiry.expiresAt)) ||
+    Date.parse(enquiry.expiresAt) <= Date.now() ||
+    !["pending", "under_review", "approved"].includes(
+      enquiry.status
+    ) ||
+    (enquiry.created && enquiry.status !== "pending")
+  ) {
+    throw new Error(
+      "Membership enquiry could not be verified."
+    );
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      account.data
+    );
+  }
+
+  return enquiry;
+}
+
 export async function getOnboardingQuote(
   intentId: string,
   expectedAccountId: string,
@@ -850,6 +941,184 @@ export async function reconcileOnboardingPayment(
     authorization,
     expectedAccountId
   );
+
+  return response.data;
+}
+
+
+export type MasterMembershipEnquiryFilters = {
+  page?: number;
+  pageSize?: 10 | 25 | 50 | 100;
+  status?:
+    | "all"
+    | "pending"
+    | "under_review"
+    | "approved"
+    | "rejected"
+    | "expired"
+    | "cancelled";
+  planId?: string;
+  search?: string;
+  createdFrom?: string;
+  createdTo?: string;
+};
+
+export async function getMasterMembershipEnquiries(
+  filters: MasterMembershipEnquiryFilters,
+  expectedAccountId: string,
+  authorization?: BillingSessionAuthorization
+): Promise<MasterMembershipEnquiryResponse> {
+  const request = {
+    action: "master_membership_enquiries",
+    page: String(filters.page ?? 1),
+    pageSize: String(filters.pageSize ?? 25),
+    status: filters.status ?? "all",
+    planId: filters.planId,
+    search: filters.search,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+  };
+
+  const parsed =
+    masterMembershipEnquiryQuerySchema.safeParse(request);
+
+  if (!parsed.success) {
+    throw new Error("Invalid membership enquiry filters.");
+  }
+
+  if (
+    typeof expectedAccountId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      .test(expectedAccountId)
+  ) {
+    throw new Error("Invalid administrator account.");
+  }
+
+  if (authorization) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId
+    );
+  }
+
+  const raw = await callBillingApi<unknown>(
+    "GET",
+    {
+      ...request,
+      search: parsed.data.search,
+    },
+    expectedAccountId,
+    authorization
+  );
+
+  if (authorization) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId
+    );
+  }
+
+  const response =
+    masterMembershipEnquiryResponseSchema.safeParse(raw);
+
+  if (!response.success) {
+    throw new Error("Invalid membership enquiry response.");
+  }
+
+  const result = response.data;
+
+  if (
+    result.pagination.page !== parsed.data.page ||
+    result.pagination.pageSize !== parsed.data.pageSize ||
+    result.pagination.total > result.counts.total
+  ) {
+    throw new Error("Invalid membership enquiry pagination.");
+  }
+
+  const invalidRow = result.enquiries.some(row =>
+    (
+      parsed.data.status !== "all" &&
+      row.effectiveStatus !== parsed.data.status
+    ) ||
+    (
+      parsed.data.planId !== undefined &&
+      row.planId.toLowerCase() !==
+        parsed.data.planId.toLowerCase()
+    ) ||
+    (
+      parsed.data.createdFrom !== undefined &&
+      Date.parse(row.createdAt) <
+        Date.parse(parsed.data.createdFrom)
+    ) ||
+    (
+      parsed.data.createdTo !== undefined &&
+      Date.parse(row.createdAt) >
+        Date.parse(parsed.data.createdTo)
+    )
+  );
+
+  const uniqueIds = new Set(
+    result.enquiries.map(row =>
+      row.enquiryId.toLowerCase()
+    )
+  );
+
+  if (
+    invalidRow ||
+    uniqueIds.size !== result.enquiries.length
+  ) {
+    throw new Error("Invalid membership enquiry records.");
+  }
+
+  return result;
+}
+
+export async function reviewMembershipEnquiry(
+  enquiryId: string,
+  status: MembershipReviewStatus,
+  notes: string,
+  expectedAccountId: string,
+  authorization: BillingSessionAuthorization
+): Promise<MembershipReviewResponse> {
+  const parsed = membershipReviewRequestSchema.safeParse({
+    action: "review_membership_enquiry",
+    enquiryId,
+    status,
+    notes,
+  });
+
+  if (!parsed.success) {
+    throw new Error("Invalid membership review request.");
+  }
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  const raw = await callBillingApi<unknown>(
+    "POST",
+    parsed.data,
+    expectedAccountId,
+    authorization
+  );
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  const response =
+    membershipReviewResponseSchema.safeParse(raw);
+
+  if (
+    !response.success ||
+    response.data.enquiryId.toLowerCase() !==
+      enquiryId.toLowerCase() ||
+    response.data.status !== status
+  ) {
+    throw new Error("Invalid membership review response.");
+  }
 
   return response.data;
 }
