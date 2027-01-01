@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { AuthContext } from "@/modules/auth/auth-context";
+import { MasterMembershipEnquiriesPanel } from "@/modules/billing/MasterMembershipEnquiriesPanel";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -67,6 +70,51 @@ function formatInr(amount: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function MasterMembershipEnquiriesTab({
+  plans,
+}: {
+  plans: ReadonlyArray<{ id: string; name: string }>;
+}) {
+  const auth = useContext(AuthContext);
+
+  const accountId = auth?.userId;
+
+  const authorization =
+    auth?.isAuthenticated === true &&
+    auth.isLoading === false &&
+    auth.profile?.role === "super_admin" &&
+    auth.profile.is_active === true &&
+    auth.profile.id === accountId &&
+    auth.paymentReady === true &&
+    accountId
+      ? auth.capturePaymentSession?.(accountId)
+      : null;
+
+  if (
+    !accountId ||
+    !authorization ||
+    authorization.accountId !== accountId ||
+    !authorization.isCurrent()
+  ) {
+    return (
+      <div
+        role="status"
+        className="rounded-lg border p-6 text-sm text-muted-foreground"
+      >
+        Waiting for a verified administrator session.
+      </div>
+    );
+  }
+
+  return (
+    <MasterMembershipEnquiriesPanel
+      accountId={accountId}
+      authorization={authorization}
+      plans={plans}
+    />
+  );
 }
 
 export function MasterBillingDashboardPage() {
@@ -437,7 +485,7 @@ export function MasterBillingDashboardPage() {
       </div>
 
       <Tabs defaultValue="subscriptions" className="w-full">
-        <TabsList className="flex flex-wrap">
+        <TabsList className="flex h-auto flex-wrap">
           <TabsTrigger value="subscriptions">Pharmacy Subscriptions</TabsTrigger>
           <TabsTrigger value="plans">Plans ({overview.plans.length})</TabsTrigger>
           <TabsTrigger value="transactions">
@@ -445,6 +493,9 @@ export function MasterBillingDashboardPage() {
           </TabsTrigger>
           <TabsTrigger value="invoices">Invoices ({overview.invoices.length})</TabsTrigger>
           <TabsTrigger value="settings">Tax &amp; Grace Settings</TabsTrigger>
+          <TabsTrigger value="membership-enquiries">
+            Membership Enquiries
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="subscriptions" className="pt-4">
@@ -834,6 +885,11 @@ export function MasterBillingDashboardPage() {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+        <TabsContent value="membership-enquiries" className="pt-4">
+          <MasterMembershipEnquiriesTab
+            plans={overview.plans}
+          />
         </TabsContent>
       </Tabs>
 

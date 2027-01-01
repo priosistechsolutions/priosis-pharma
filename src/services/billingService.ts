@@ -1,4 +1,9 @@
 import {
+  masterMembershipEnquiryQuerySchema,
+  masterMembershipEnquiryResponseSchema,
+  type MasterMembershipEnquiryResponse,
+} from "@/lib/masterMembershipEnquiryValidation";
+import {
   createMembershipEnquiryRequestSchema,
   membershipEnquiryResponseSchema,
   type MembershipEnquiryResponse,
@@ -931,4 +936,132 @@ export async function reconcileOnboardingPayment(
   );
 
   return response.data;
+}
+
+
+export type MasterMembershipEnquiryFilters = {
+  page?: number;
+  pageSize?: 10 | 25 | 50 | 100;
+  status?:
+    | "all"
+    | "pending"
+    | "under_review"
+    | "approved"
+    | "rejected"
+    | "expired"
+    | "cancelled";
+  planId?: string;
+  search?: string;
+  createdFrom?: string;
+  createdTo?: string;
+};
+
+export async function getMasterMembershipEnquiries(
+  filters: MasterMembershipEnquiryFilters,
+  expectedAccountId: string,
+  authorization?: BillingSessionAuthorization
+): Promise<MasterMembershipEnquiryResponse> {
+  const request = {
+    action: "master_membership_enquiries",
+    page: String(filters.page ?? 1),
+    pageSize: String(filters.pageSize ?? 25),
+    status: filters.status ?? "all",
+    planId: filters.planId,
+    search: filters.search,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+  };
+
+  const parsed =
+    masterMembershipEnquiryQuerySchema.safeParse(request);
+
+  if (!parsed.success) {
+    throw new Error("Invalid membership enquiry filters.");
+  }
+
+  if (
+    typeof expectedAccountId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      .test(expectedAccountId)
+  ) {
+    throw new Error("Invalid administrator account.");
+  }
+
+  if (authorization) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId
+    );
+  }
+
+  const raw = await callBillingApi<unknown>(
+    "GET",
+    {
+      ...request,
+      search: parsed.data.search,
+    },
+    expectedAccountId,
+    authorization
+  );
+
+  if (authorization) {
+    assertBillingSessionCurrent(
+      authorization,
+      expectedAccountId
+    );
+  }
+
+  const response =
+    masterMembershipEnquiryResponseSchema.safeParse(raw);
+
+  if (!response.success) {
+    throw new Error("Invalid membership enquiry response.");
+  }
+
+  const result = response.data;
+
+  if (
+    result.pagination.page !== parsed.data.page ||
+    result.pagination.pageSize !== parsed.data.pageSize ||
+    result.pagination.total > result.counts.total
+  ) {
+    throw new Error("Invalid membership enquiry pagination.");
+  }
+
+  const invalidRow = result.enquiries.some(row =>
+    (
+      parsed.data.status !== "all" &&
+      row.effectiveStatus !== parsed.data.status
+    ) ||
+    (
+      parsed.data.planId !== undefined &&
+      row.planId.toLowerCase() !==
+        parsed.data.planId.toLowerCase()
+    ) ||
+    (
+      parsed.data.createdFrom !== undefined &&
+      Date.parse(row.createdAt) <
+        Date.parse(parsed.data.createdFrom)
+    ) ||
+    (
+      parsed.data.createdTo !== undefined &&
+      Date.parse(row.createdAt) >
+        Date.parse(parsed.data.createdTo)
+    )
+  );
+
+  const uniqueIds = new Set(
+    result.enquiries.map(row =>
+      row.enquiryId.toLowerCase()
+    )
+  );
+
+  if (
+    invalidRow ||
+    uniqueIds.size !== result.enquiries.length
+  ) {
+    throw new Error("Invalid membership enquiry records.");
+  }
+
+  return result;
 }
