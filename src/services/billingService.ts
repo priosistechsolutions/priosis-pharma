@@ -1,4 +1,10 @@
 import {
+  createMembershipEnquiryRequestSchema,
+  membershipEnquiryResponseSchema,
+  type MembershipEnquiryResponse,
+} from "@/lib/membershipEnquiryValidation";
+
+import {
   assertBillingSessionCurrent,
   assertBillingSessionToken,
   type BillingSessionAuthorization,
@@ -562,6 +568,79 @@ export async function createOnboardingIntent(
   return response.data;
 }
 
+
+// Submit an unpaid membership enquiry.
+// This does not verify payment or activate a subscription.
+export async function createMembershipEnquiry(
+  intentId: string,
+  expectedAmountInPaise: number,
+  expectedAccountId: string,
+  authorization?: BillingSessionAuthorization
+): Promise<MembershipEnquiryResponse> {
+  const account = z.string().uuid().safeParse(expectedAccountId);
+
+  const request =
+    createMembershipEnquiryRequestSchema.safeParse({
+      action: "create_membership_enquiry",
+      intentId,
+      expectedAmountInPaise,
+    });
+
+  if (!account.success || !request.success) {
+    throw new Error("Invalid membership enquiry request.");
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      account.data
+    );
+  }
+
+  const payload = await callBillingApi<unknown>(
+    "POST",
+    request.data,
+    account.data,
+    authorization
+  );
+
+  const response =
+    membershipEnquiryResponseSchema.safeParse(payload);
+
+  if (!response.success) {
+    throw new Error(
+      "Membership enquiry could not be verified."
+    );
+  }
+
+  const enquiry = response.data;
+
+  if (
+    enquiry.intentId.toLowerCase() !==
+      request.data.intentId.toLowerCase() ||
+    enquiry.amountInPaise !==
+      request.data.expectedAmountInPaise ||
+    !Number.isFinite(Date.parse(enquiry.expiresAt)) ||
+    Date.parse(enquiry.expiresAt) <= Date.now() ||
+    !["pending", "under_review", "approved"].includes(
+      enquiry.status
+    ) ||
+    (enquiry.created && enquiry.status !== "pending")
+  ) {
+    throw new Error(
+      "Membership enquiry could not be verified."
+    );
+  }
+
+  if (authorization !== undefined) {
+    assertBillingSessionCurrent(
+      authorization,
+      account.data
+    );
+  }
+
+  return enquiry;
+}
 
 export async function getOnboardingQuote(
   intentId: string,

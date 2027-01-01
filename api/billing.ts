@@ -1,4 +1,10 @@
 import {
+  createMembershipEnquiryRequestSchema,
+  membershipEnquiryRpcResponseSchema,
+  membershipEnquiryResponseSchema,
+} from "../src/lib/membershipEnquiryValidation.js";
+
+import {
   resolveOnboardingGatewayRuntime,
 } from "./_lib/onboardingGatewayRuntime.js";
 
@@ -269,6 +275,193 @@ export function createBillingHandler(
     );
   }
 
+
+  // Authenticated unpaid membership enquiry submission.
+  if (
+    req.body?.action === "create_membership_enquiry" ||
+    req.query.action === "create_membership_enquiry"
+  ) {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (Object.keys(req.query).length !== 0) {
+      return res.status(400).json({
+        error: "Invalid membership enquiry query.",
+      });
+    }
+
+    const parsed =
+      createMembershipEnquiryRequestSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid membership enquiry request.",
+      });
+    }
+
+    try {
+      const rateLimit = await enforceOnboardingRateLimit(
+        admin,
+        actor.userId,
+        "create_membership_enquiry"
+      );
+
+      if (!rateLimit.allowed) {
+        if (rateLimit.status === 429) {
+          res.setHeader(
+            "Retry-After",
+            String(rateLimit.retryAfterSeconds)
+          );
+        }
+
+        return res.status(rateLimit.status).json({
+          error: rateLimit.message,
+        });
+      }
+
+      const eligibility =
+        await checkOnboardingEligibility(admin, actor);
+
+      if (!eligibility.eligible) {
+        return res.status(eligibility.status).json({
+          error: eligibility.message,
+        });
+      }
+
+      const { data, error } = await admin.rpc(
+        "create_membership_enquiry",
+        {
+          p_user_id: actor.userId,
+          p_intent_id: parsed.data.intentId,
+          p_expected_amount_paise:
+            parsed.data.expectedAmountInPaise,
+        }
+      );
+
+      if (error) {
+        return res.status(503).json({
+          error: "Membership enquiry is temporarily unavailable.",
+        });
+      }
+
+      const result =
+        membershipEnquiryRpcResponseSchema.safeParse(data);
+
+      if (!result.success) {
+        return res.status(503).json({
+          error: "Membership enquiry could not be verified.",
+        });
+      }
+
+      const value = result.data;
+
+      if (!("enquiryId" in value)) {
+        switch (value.outcome) {
+          case "invalid_request":
+            return res.status(400).json({
+              error: "Invalid membership enquiry request.",
+            });
+
+          case "not_found":
+            return res.status(404).json({
+              error: "Onboarding reservation not found.",
+            });
+
+          case "ineligible":
+            return res.status(403).json({
+              error: "Account is not eligible for onboarding.",
+            });
+
+          case "expired":
+            return res.status(409).json({
+              error: "Onboarding reservation has expired.",
+            });
+
+          case "payment_attempt_exists":
+            return res.status(409).json({
+              error: "An existing checkout must be resolved first.",
+            });
+
+          case "price_changed":
+          case "existing_quote_conflict":
+            return res.status(409).json({
+              error: "Membership pricing has changed. Refresh your quote.",
+            });
+
+          case "invalid_status":
+          case "plan_unavailable":
+            return res.status(409).json({
+              error: "Membership enquiry is no longer available.",
+            });
+
+          case "pricing_unavailable":
+            return res.status(503).json({
+              error: "Membership pricing is temporarily unavailable.",
+            });
+        }
+
+        return res.status(503).json({
+          error: "Membership enquiry could not be verified.",
+        });
+      }
+
+      if (
+        value.amountInPaise !==
+          parsed.data.expectedAmountInPaise ||
+        !Number.isFinite(Date.parse(value.expiresAt)) ||
+        (
+          value.outcome === "created" &&
+          value.status !== "pending"
+        )
+      ) {
+        return res.status(503).json({
+          error: "Membership enquiry could not be verified.",
+        });
+      }
+
+      if (
+        Date.parse(value.expiresAt) <= Date.now() ||
+        value.status === "expired" ||
+        value.status === "cancelled" ||
+        value.status === "rejected"
+      ) {
+        return res.status(409).json({
+          error: "Membership enquiry is no longer active.",
+        });
+      }
+
+      const response =
+        membershipEnquiryResponseSchema.safeParse({
+          created: value.outcome === "created",
+          intentId: parsed.data.intentId,
+          enquiryId: value.enquiryId,
+          status: value.status,
+          amountInPaise: value.amountInPaise,
+          currency: "INR",
+          expiresAt: value.expiresAt,
+        });
+
+      if (!response.success) {
+        return res.status(503).json({
+          error: "Membership enquiry could not be verified.",
+        });
+      }
+
+      return res
+        .status(response.data.created ? 201 : 200)
+        .json(response.data);
+
+    } catch {
+      return res.status(503).json({
+        error: "Membership enquiry is temporarily unavailable.",
+      });
+    }
+  }
 
   // Authenticated expiry of unpaid onboarding drafts.
   if (

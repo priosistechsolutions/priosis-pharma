@@ -1,6 +1,11 @@
+import { useContext } from "react";
+import { AuthContext } from "@/modules/auth/auth-context";
+import { assertBillingSessionCurrent } from "@/lib/billingSessionAuthorization";
+
+import { OnboardingMembershipEnquirySubmit } from "./OnboardingMembershipEnquirySubmit";
 import { OnboardingMembershipEnquiry } from "./OnboardingMembershipEnquiry";
 import { useEffect, useRef, useState } from "react";
-import { getOnboardingQuote } from "@/services/billingService";
+import { getOnboardingQuote, createMembershipEnquiry } from "@/services/billingService";
 import {
   onboardingPriceConsentSchema,
   type OnboardingPriceConsent,
@@ -123,11 +128,32 @@ function PriceConfirmationContent({
 
   const checkoutLock = useRef(false);
 
+  const enquiryLock = useRef(false);
+
+  const auth = useContext(AuthContext);
+
+  const enquirySessionIdentity =
+    auth?.isAuthenticated === true &&
+    auth.userId === accountId &&
+    auth.paymentReady === true
+      ? auth.capturePaymentSession?.(accountId)?.sessionId ?? null
+      : null;
+
+  const enquirySessionReady =
+    auth?.isAuthenticated === true &&
+    auth.userId === accountId &&
+    auth.paymentReady === true &&
+    typeof auth.capturePaymentSession === "function" &&
+    enquirySessionIdentity !== null;
+
+  const [enquiryBusy, setEnquiryBusy] =
+    useState(false);
+
   const [localCheckoutBusy, setLocalCheckoutBusy] =
     useState(false);
 
   const paymentBusy =
-    checkoutBusy || localCheckoutBusy;
+    checkoutBusy || localCheckoutBusy || enquiryBusy;
   const [state, setState] = useState<QuoteState>({
     status: "loading",
   });
@@ -327,7 +353,7 @@ function PriceConfirmationContent({
         disabled={paymentBusy}
         className="w-full rounded-lg border px-4 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
         onClick={() => {
-          if (checkoutLock.current || paymentBusy) return;
+          if (checkoutLock.current || enquiryLock.current || paymentBusy) return;
 
           setCheckoutError(false);
           setConsent(null);
@@ -345,7 +371,7 @@ function PriceConfirmationContent({
           checked={accepted}
           disabled={paymentBusy}
           onChange={(event) => {
-            if (checkoutLock.current || paymentBusy) return;
+            if (checkoutLock.current || enquiryLock.current || paymentBusy) return;
 
             setCheckoutError(false);
             if (
@@ -451,6 +477,77 @@ function PriceConfirmationContent({
             amountInPaise={pricing.amountInPaise}
           />
         )}
+      {!checkoutEnabled &&
+        !checkoutBusy &&
+        !localCheckoutBusy &&
+        !onContinueToPayment && (
+          <OnboardingMembershipEnquirySubmit
+            key={JSON.stringify([
+              accountId,
+              enquirySessionIdentity,
+              intentId,
+              pricing.planId,
+              pricing.billingCycle,
+              pricing.amountInPaise,
+              expiresAt,
+            ])}
+            accepted={accepted}
+            disabled={!enquirySessionReady}
+            expiresAt={expiresAt}
+            onSubmit={async () => {
+              if (
+                !accepted ||
+                !consent ||
+                !enquirySessionReady ||
+                enquiryLock.current ||
+                checkoutLock.current ||
+                !Number.isFinite(Date.parse(expiresAt)) ||
+                Date.now() >= Date.parse(expiresAt)
+              ) {
+                throw new Error(
+                  "Membership enquiry is not authorized."
+                );
+              }
+
+              const authorization =
+                auth?.capturePaymentSession?.(accountId);
+
+              if (!authorization) {
+                throw new Error(
+                  "Membership enquiry session unavailable."
+                );
+              }
+
+              assertBillingSessionCurrent(
+                authorization,
+                accountId
+              );
+
+              enquiryLock.current = true;
+              setEnquiryBusy(true);
+
+              try {
+                const enquiry = await createMembershipEnquiry(
+                  consent.intentId,
+                  consent.acceptedAmountInPaise,
+                  accountId,
+                  authorization
+                );
+
+                assertBillingSessionCurrent(
+                  authorization,
+                  accountId
+                );
+
+                return enquiry;
+              } finally {
+                enquiryLock.current = false;
+                setEnquiryBusy(false);
+              }
+            }}
+          />
+        )}
+
       {checkoutError && (
         <p role="alert" className="text-sm text-red-700">
           Unable to continue checkout.
