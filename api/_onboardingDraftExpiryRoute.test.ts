@@ -70,6 +70,9 @@ const intent = {
   pharmacy_type: "retail",
   billing_cycle: "monthly",
   requested_slug: "city-pharmacy",
+  pharmacy_details: {
+    pharmacy_name: "City Pharmacy",
+  },
   status: "draft",
   created_at: "2026-01-01T10:00:00Z",
   expires_at: "2026-01-01T10:30:00Z",

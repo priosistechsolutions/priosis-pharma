@@ -17,6 +17,7 @@ export const onboardingIntentSummarySchema = z.object({
   pharmacyType: z.enum(["retail", "hospital"]),
   billingCycle: onboardingBillingCycleSchema,
   requestedSlug: onboardingSlugSchema,
+  pharmacyName: z.string().trim().min(2).max(140).optional(),
   status: onboardingIntentStatusSchema,
   expiresAt: z.string().datetime({ offset: true }),
 }).strict();

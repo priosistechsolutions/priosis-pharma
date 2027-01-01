@@ -197,6 +197,7 @@ describe("Onboarding Intent API", () => {
         pharmacyType: "retail",
         billingCycle: "monthly",
         requestedSlug: "city-pharmacy",
+        pharmacyName: "City Pharmacy",
         status: "draft",
         expiresAt: intent.expires_at,
       },

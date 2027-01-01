@@ -1,3 +1,4 @@
+import { OnboardingMembershipEnquiry } from "./OnboardingMembershipEnquiry";
 import { useEffect, useRef, useState } from "react";
 import { getOnboardingQuote } from "@/services/billingService";
 import {
@@ -13,6 +14,7 @@ type Props = {
   planId: string;
   billingCycle: "monthly" | "annual";
   expiresAt: string;
+  pharmacyName?: string;
   checkoutEnabled?: boolean;
   checkoutBusy?: boolean;
   onContinueToPayment?: (
@@ -111,6 +113,7 @@ function PriceConfirmationContent({
   planId,
   billingCycle,
   expiresAt,
+  pharmacyName,
   checkoutEnabled = false,
   checkoutBusy = false,
   onContinueToPayment,
@@ -429,6 +432,25 @@ function PriceConfirmationContent({
           : "Continue to Payment"}
       </button>
 
+      {!checkoutEnabled &&
+        !paymentBusy &&
+        !onContinueToPayment && (
+          <OnboardingMembershipEnquiry
+            key={JSON.stringify([
+              accountId,
+              intentId,
+              pricing.planId,
+              pricing.billingCycle,
+              pricing.amountInPaise,
+              pharmacyName,
+            ])}
+            intentId={state.quote.intentId}
+            pharmacyName={pharmacyName}
+            planName={pricing.planName}
+            billingCycle={pricing.billingCycle}
+            amountInPaise={pricing.amountInPaise}
+          />
+        )}
       {checkoutError && (
         <p role="alert" className="text-sm text-red-700">
           Unable to continue checkout.
