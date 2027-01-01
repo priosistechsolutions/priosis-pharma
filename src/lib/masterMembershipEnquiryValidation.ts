@@ -91,6 +91,8 @@ export const masterMembershipEnquiryRowSchema = z.object({
   expiresAt: dateTimeSchema,
 
   reviewedAt: dateTimeSchema.nullable(),
+
+  reviewNotes: z.string().max(1000).nullable().optional(),
 }).strict();
 
 const countSchema = z.number()

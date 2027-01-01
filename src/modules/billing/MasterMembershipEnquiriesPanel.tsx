@@ -463,6 +463,7 @@ function MembershipEnquiriesContent({
                     "Created",
                     "Expires",
                     "Enquiry ID",
+                    "Review details",
                     "Actions",
                   ].map(label => (
                     <th
@@ -522,6 +523,23 @@ function MembershipEnquiriesContent({
                       <code className="break-all text-xs">
                         {row.enquiryId}
                       </code>
+                    </td>
+
+                    <td className="min-w-48 p-3">
+                      {row.reviewedAt ? (
+                        <div className="space-y-1">
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(row.reviewedAt)} IST
+                          </p>
+                          <p className="whitespace-pre-wrap break-words text-sm">
+                            {row.reviewNotes || "No review notes"}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          Not reviewed
+                        </span>
+                      )}
                     </td>
 
                     <td className="p-3">
@@ -596,7 +614,7 @@ function MembershipEnquiriesContent({
                             disabled={reviewBusy}
                             onClick={() => {
                               setReviewId(row.enquiryId);
-                              setReviewNotes("");
+                              setReviewNotes(row.reviewNotes ?? "");
                               setReviewFeedback("");
                             }}
                           >
@@ -615,7 +633,7 @@ function MembershipEnquiriesContent({
                 {data.enquiries.length === 0 && (
                   <tr>
                     <td
-                      colSpan={8}
+                      colSpan={9}
                       className="p-10 text-center text-muted-foreground"
                     >
                       No membership enquiries found.
