@@ -3,6 +3,7 @@ import { buildMembershipEnquiryMessage } from "@/lib/membershipEnquiry";
 
 type Props = {
   intentId: string;
+  enquiryConfirmed?: boolean;
   pharmacyName?: string;
   planName: string;
   billingCycle: "monthly" | "annual";
@@ -11,6 +12,7 @@ type Props = {
 
 export function OnboardingMembershipEnquiry({
   intentId,
+  enquiryConfirmed = false,
   pharmacyName,
   planName,
   billingCycle,
@@ -26,6 +28,14 @@ export function OnboardingMembershipEnquiry({
     billingCycle,
     amountInPaise,
   });
+
+  const supportNumber = String(
+    import.meta.env.VITE_MEMBERSHIP_WHATSAPP_NUMBER ?? ""
+  ).trim();
+
+  const whatsappUrl = enquiryConfirmed && /^[1-9]\d{7,14}$/.test(supportNumber)
+    ? `https://wa.me/${supportNumber}?text=${encodeURIComponent(message)}`
+    : null;
 
   return (
     <section
@@ -71,16 +81,29 @@ export function OnboardingMembershipEnquiry({
         Copy membership enquiry
       </button>
 
-      <button
-        type="button"
-        disabled
-        className="w-full cursor-not-allowed rounded-lg bg-slate-200 px-4 py-3 text-slate-500"
-      >
-        Continue on WhatsApp
-      </button>
+      {whatsappUrl ? (
+        <a
+          href={whatsappUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block w-full rounded-lg bg-green-600 px-4 py-3 text-center font-semibold text-white hover:bg-green-700"
+        >
+          Continue on WhatsApp
+        </a>
+      ) : (
+        <button
+          type="button"
+          disabled
+          className="w-full cursor-not-allowed rounded-lg bg-slate-200 px-4 py-3 text-slate-500"
+        >
+          Continue on WhatsApp
+        </button>
+      )}
 
       <p className="text-xs text-slate-500">
-        Business support contact configuration pending.
+        {whatsappUrl
+          ? "WhatsApp opens with your enquiry message. Review it before sending. No payment is initiated."
+          : enquiryConfirmed ? "Business support contact configuration pending." : "Submit your membership enquiry to continue on WhatsApp."}
       </p>
 
       <p role="status" className="text-sm">

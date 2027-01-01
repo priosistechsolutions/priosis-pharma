@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { OnboardingMembershipEnquiry } from "./OnboardingMembershipEnquiry";
 
 import type {
   MembershipEnquiryResponse,
@@ -6,6 +7,9 @@ import type {
 
 type Props = {
   accepted: boolean;
+  pharmacyName?: string;
+  planName?: string;
+  billingCycle?: "monthly" | "annual";
   expiresAt: string;
   disabled?: boolean;
   onSubmit: () => Promise<MembershipEnquiryResponse>;
@@ -22,6 +26,9 @@ type SubmissionState =
 
 export function OnboardingMembershipEnquirySubmit({
   accepted,
+  pharmacyName,
+  planName,
+  billingCycle,
   expiresAt,
   disabled = false,
   onSubmit,
@@ -133,6 +140,21 @@ export function OnboardingMembershipEnquirySubmit({
           No payment has been initiated and no subscription
           has been activated.
         </p>
+
+        {!disabled &&
+          planName &&
+          billingCycle &&
+          Date.now() < Date.parse(enquiry.expiresAt) &&
+          ["pending", "under_review", "approved"].includes(enquiry.status) && (
+            <OnboardingMembershipEnquiry
+              intentId={enquiry.enquiryId}
+              enquiryConfirmed={true}
+              pharmacyName={pharmacyName}
+              planName={planName}
+              billingCycle={billingCycle}
+              amountInPaise={enquiry.amountInPaise}
+            />
+          )}
       </section>
     );
   }

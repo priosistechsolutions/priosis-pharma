@@ -3,7 +3,6 @@ import { AuthContext } from "@/modules/auth/auth-context";
 import { assertBillingSessionCurrent } from "@/lib/billingSessionAuthorization";
 
 import { OnboardingMembershipEnquirySubmit } from "./OnboardingMembershipEnquirySubmit";
-import { OnboardingMembershipEnquiry } from "./OnboardingMembershipEnquiry";
 import { useEffect, useRef, useState } from "react";
 import { getOnboardingQuote, createMembershipEnquiry } from "@/services/billingService";
 import {
@@ -459,25 +458,6 @@ function PriceConfirmationContent({
       </button>
 
       {!checkoutEnabled &&
-        !paymentBusy &&
-        !onContinueToPayment && (
-          <OnboardingMembershipEnquiry
-            key={JSON.stringify([
-              accountId,
-              intentId,
-              pricing.planId,
-              pricing.billingCycle,
-              pricing.amountInPaise,
-              pharmacyName,
-            ])}
-            intentId={state.quote.intentId}
-            pharmacyName={pharmacyName}
-            planName={pricing.planName}
-            billingCycle={pricing.billingCycle}
-            amountInPaise={pricing.amountInPaise}
-          />
-        )}
-      {!checkoutEnabled &&
         !checkoutBusy &&
         !localCheckoutBusy &&
         !onContinueToPayment && (
@@ -491,6 +471,9 @@ function PriceConfirmationContent({
               pricing.amountInPaise,
               expiresAt,
             ])}
+            pharmacyName={pharmacyName}
+            planName={pricing.planName}
+            billingCycle={pricing.billingCycle}
             accepted={accepted}
             disabled={!enquirySessionReady}
             expiresAt={expiresAt}
