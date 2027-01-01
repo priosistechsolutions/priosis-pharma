@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   rpc: vi.fn(),
   from: vi.fn(),
+  enquiry: vi.fn(),
   eligibility: vi.fn(),
   recover: vi.fn(),
   gateway: vi.fn(),
@@ -79,13 +80,23 @@ const intent = {
 };
 
 function mockProfile(data: unknown) {
-  mocks.from.mockReturnValue({
-    select: vi.fn().mockReturnThis(),
-    eq: vi.fn().mockReturnThis(),
-    maybeSingle: vi.fn().mockResolvedValue({
-      data,
-      error: null,
-    }),
+  mocks.from.mockImplementation((table: string) => {
+    if (table === "membership_enquiries") {
+      return {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        maybeSingle: mocks.enquiry,
+      };
+    }
+
+    return {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({
+        data,
+        error: null,
+      }),
+    };
   });
 }
 
@@ -153,6 +164,11 @@ beforeEach(() => {
 
   mockProfile(profile);
 
+  mocks.enquiry.mockResolvedValue({
+    data: null,
+    error: null,
+  });
+
   mocks.eligibility.mockResolvedValue({
     eligible: true,
   });
@@ -172,6 +188,87 @@ afterEach(() => {
 });
 
 describe("Onboarding Status API Security", () => {
+  const enquiryFixture = {
+    id: "55555555-5555-4555-8555-555555555555",
+    onboarding_intent_id: INTENT_ID,
+    status: "approved",
+    quoted_amount_paise: 349900,
+    currency: "INR",
+    created_at: "2026-01-01T10:00:00Z",
+    expires_at: "2099-01-01T10:30:00Z",
+    reviewed_at: "2026-01-01T10:15:00Z",
+    review_notes: "PRIVATE_ADMIN_NOTE",
+  };
+
+  it("returns the saved enquiry without private review notes", async () => {
+    mocks.enquiry.mockResolvedValue({
+      data: enquiryFixture,
+      error: null,
+    });
+
+    const result = await sendRequest();
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      membershipEnquiry: {
+        enquiryId: enquiryFixture.id,
+        intentId: INTENT_ID,
+        status: "approved",
+        amountInPaise: 349900,
+        currency: "INR",
+      },
+    });
+
+    expect(JSON.stringify(result.body))
+      .not.toContain("PRIVATE_ADMIN_NOTE");
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("rejects an enquiry belonging to a different intent", async () => {
+    mocks.enquiry.mockResolvedValue({
+      data: {
+        ...enquiryFixture,
+        onboarding_intent_id: OTHER_USER,
+      },
+      error: null,
+    });
+
+    const result = await sendRequest();
+
+    expect(result.status).toBe(503);
+    expect(JSON.stringify(result.body))
+      .not.toContain(enquiryFixture.id);
+  });
+
+  it("returns expired status for an overdue enquiry", async () => {
+    mocks.enquiry.mockResolvedValue({
+      data: {
+        ...enquiryFixture,
+        expires_at: "2026-01-01T10:30:00Z",
+      },
+      error: null,
+    });
+
+    const result = await sendRequest();
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      membershipEnquiry: {
+        status: "expired",
+      },
+    });
+  });
+
+  it("fails closed when enquiry lookup fails", async () => {
+    mocks.enquiry.mockResolvedValue({
+      data: null,
+      error: { message: "Database unavailable" },
+    });
+
+    const result = await sendRequest();
+
+    expect(result.status).toBe(503);
+  });
 
   it.each([
     ["onboarding_status", "onboarding_status"],

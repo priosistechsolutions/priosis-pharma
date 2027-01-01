@@ -26,7 +26,11 @@ import {
   expireOnboardingDraft,
   getOnboardingStatus,
 } from "@/services/billingService";
-import type { OnboardingIntentResponse } from "@/lib/onboardingIntentResponse";
+import type {
+  OnboardingIntentResponse,
+  CustomerMembershipTracking as TrackingData,
+} from "@/lib/onboardingIntentResponse";
+import { CustomerMembershipTracking } from "./CustomerMembershipTracking";
 import { PharmacyOnboardingForm } from "./PharmacyOnboardingForm";
 import { OnboardingMembershipPlans } from "./OnboardingMembershipPlans";
 import type { PharmacyOnboardingDetails } from "@/lib/validation";
@@ -419,6 +423,7 @@ type OnboardingRecoveryState =
   | {
       kind: "recovered";
       intent: OnboardingIntentResponse["intent"];
+      membershipEnquiry?: TrackingData | null;
     }
   | { kind: "error" };
 
@@ -528,6 +533,7 @@ function OnboardingRecoveryGate(
           setRecovery({
             kind: "recovered",
             intent: result.intent,
+            membershipEnquiry: result.membershipEnquiry ?? null,
           });
         }
       } catch {
@@ -603,7 +609,14 @@ function OnboardingRecoveryGate(
     );
   }
 
-  const { intent } = recovery;
+  const { intent, membershipEnquiry } = recovery;
+
+  const refreshMembershipStatus = () => {
+    if (refreshLock.current) return;
+    refreshLock.current = true;
+    setIsRefreshing(true);
+    setRetry((value) => value + 1);
+  };
 
 
 
@@ -729,7 +742,13 @@ function OnboardingRecoveryGate(
           className="w-full min-w-0"
           aria-busy={isRefreshing}
         >
-          {intent.status === "draft" ? (
+          {membershipEnquiry ? (
+            <CustomerMembershipTracking
+              enquiry={membershipEnquiry}
+              refreshing={isRefreshing}
+              onRefresh={refreshMembershipStatus}
+            />
+          ) : intent.status === "draft" ? (
             <OnboardingPaymentWorkspace
               {...resolveOnboardingPaymentRuntime(
                 import.meta.env.VITE_ONBOARDING_PAYMENT_TEST_ENABLED,

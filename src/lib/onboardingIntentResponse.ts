@@ -35,8 +35,31 @@ export const onboardingIntentResponseSchema = z.object({
   }
 });
 
+export const customerMembershipTrackingSchema = z.object({
+  enquiryId: z.string().uuid(),
+  intentId: z.string().uuid(),
+  status: z.enum([
+    "pending",
+    "under_review",
+    "approved",
+    "rejected",
+    "expired",
+    "cancelled",
+  ]),
+  amountInPaise: z.number().int().min(1).max(9999999999),
+  currency: z.literal("INR"),
+  createdAt: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+  reviewedAt: z.string().datetime({ offset: true }).nullable(),
+}).strict();
+
+export type CustomerMembershipTracking = z.infer<
+  typeof customerMembershipTrackingSchema
+>;
+
 export const onboardingStatusResponseSchema = z.object({
   intent: onboardingIntentSummarySchema.nullable(),
+  membershipEnquiry: customerMembershipTrackingSchema.nullable().optional(),
 }).strict();
 
 export type OnboardingStatusResponse = z.infer<

@@ -892,7 +892,50 @@ export function createBillingHandler(
         return res.status(503).json(unavailable);
       }
 
+      let membershipEnquiry = null;
+
+      if (intent) {
+        const { data: enquiry, error: enquiryError } = await admin
+          .from("membership_enquiries")
+          .select(
+            "id,onboarding_intent_id,status,quoted_amount_paise,currency,created_at,expires_at,reviewed_at"
+          )
+          .eq("onboarding_intent_id", intent.id)
+          .maybeSingle();
+
+        if (enquiryError) {
+          return res.status(503).json(unavailable);
+        }
+
+        if (enquiry) {
+          if (enquiry.onboarding_intent_id !== intent.id) {
+            return res.status(503).json(unavailable);
+          }
+
+          const expired =
+            Date.parse(enquiry.expires_at) <= Date.now();
+
+          const effectiveStatus =
+            expired &&
+            ["pending", "under_review", "approved"].includes(enquiry.status)
+              ? "expired"
+              : enquiry.status;
+
+          membershipEnquiry = {
+            enquiryId: enquiry.id,
+            intentId: enquiry.onboarding_intent_id,
+            status: effectiveStatus,
+            amountInPaise: enquiry.quoted_amount_paise,
+            currency: enquiry.currency,
+            createdAt: enquiry.created_at,
+            expiresAt: enquiry.expires_at,
+            reviewedAt: enquiry.reviewed_at,
+          };
+        }
+      }
+
       const response = onboardingStatusResponseSchema.safeParse({
+        ...(membershipEnquiry ? { membershipEnquiry } : {}),
         intent: intent === null
           ? null
           : {
