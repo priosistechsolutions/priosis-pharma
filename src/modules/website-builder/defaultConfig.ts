@@ -11,6 +11,7 @@ export const SECTION_LABELS: Record<WebsiteSectionType, string> = {
   about: "About Pharmacy",
   pharmacy_details: "Pharmacy Information",
   services: "Services",
+  gallery: "Photo Gallery",
   licence_info: "Licence Information",
   pharmacist_info: "Pharmacist Information",
   compliance_info: "Compliance Information",
@@ -24,7 +25,7 @@ export function buildDefaultBranding(pharmacy: Pick<
   "pharmacy_name" | "pharmacy_type" | "city" | "state"
 >): WebsiteBrandingConfig {
   const defaultPresetCode =
-    pharmacy.pharmacy_type === "hospital" ? "hospital-portal" : "clinical-modern";
+    pharmacy.pharmacy_type === "hospital" ? "hospital-care" : "clinical-modern";
   const preset = getPresetByCode(defaultPresetCode);
 
   return {
@@ -36,6 +37,7 @@ export function buildDefaultBranding(pharmacy: Pick<
         : `Trusted Community Pharmacy in ${pharmacy.city}, ${pharmacy.state}`,
     logoUrl: null,
     faviconUrl: null,
+    ogImageUrl: null,
     primaryColor: preset.brandingDefaults.primaryColor ?? "#0B1F3A",
     secondaryColor: preset.brandingDefaults.secondaryColor ?? "#0D9488",
     accentColor: preset.brandingDefaults.accentColor ?? "#14B8A6",
@@ -50,6 +52,11 @@ export function buildDefaultBranding(pharmacy: Pick<
     showContactInHeader: true,
     ctaLabel: "Contact Pharmacy",
     copyrightText: `© ${new Date().getFullYear()} ${pharmacy.pharmacy_name}. All rights reserved.`,
+    whatsappNumber: "",
+    whatsappPrefillText: `Hello ${pharmacy.pharmacy_name}, I would like to inquire about medicines and pharmacy services.`,
+    showWhatsappCta: false,
+    animationPreset: "subtle",
+    removePlatformBranding: false,
   };
 }
 

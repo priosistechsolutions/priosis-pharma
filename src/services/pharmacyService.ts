@@ -162,7 +162,7 @@ export async function listPharmacies(filters: PharmacyListFilters = {}): Promise
   if (trimmedSearch) {
     const escaped = trimmedSearch.replace(/[%_]/g, "");
     query = query.or(
-      `pharmacy_name.ilike.%${escaped}%,pharmacy_code.ilike.%${escaped}%,slug.ilike.%${escaped}%,city.ilike.%${escaped}%,district.ilike.%${escaped}%,email.ilike.%${escaped}%`
+      `pharmacy_name.ilike.%${escaped}%,pharmacy_code.ilike.%${escaped}%,owner_name.ilike.%${escaped}%,phone.ilike.%${escaped}%,slug.ilike.%${escaped}%,city.ilike.%${escaped}%,district.ilike.%${escaped}%,email.ilike.%${escaped}%`
     );
   }
 

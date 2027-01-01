@@ -1,6 +1,11 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import { classifyHostname, normalizeHostname } from "../src/utils/hostname.js";
+import {
+  PLATFORM_PUBLIC_DISCOVERY_PATHS,
+  resolvePlatformOrigin,
+} from "../src/lib/platformStructuredData.js";
+import { normalizePlatformSiteConfig } from "../src/modules/platform-settings/configNormalizer.js";
 
 function escapeXml(value: string): string {
   return value
@@ -9,6 +14,13 @@ function escapeXml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+function formatIsoDate(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toISOString().slice(0, 10);
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -23,6 +35,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const queryHost = typeof req.query.host === "string" ? req.query.host : "";
   const candidateHost = normalizeHostname(forwardedHost || queryHost);
   const primaryDomain = process.env.VITE_PRIMARY_DOMAIN || "priosis.online";
+  const docMode = typeof req.query.doc === "string" ? req.query.doc : "";
 
   if (!candidateHost) {
     return res.status(400).send("Missing valid Host header");
@@ -30,21 +43,58 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const { hostname, classification } = classifyHostname(candidateHost, primaryDomain);
 
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+
   if (classification === "platform") {
-    const baseUrl = `https://${hostname}`;
+    let baseUrl = `https://${hostname}`;
+    let lastmodDate: string | null = null;
+
+    if (supabaseUrl && supabaseAnonKey) {
+      try {
+        const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data } = await supabase.rpc("get_public_platform_site_settings");
+        if (data && typeof data === "object") {
+          const config = normalizePlatformSiteConfig(data);
+          baseUrl = resolvePlatformOrigin(config, baseUrl);
+          const rawUpdated =
+            (data as Record<string, unknown>).publishedAt ??
+            (data as Record<string, unknown>).updatedAt;
+          lastmodDate = formatIsoDate(rawUpdated);
+        }
+      } catch {
+        // Use host fallback cleanly
+      }
+    }
+
+    if (docMode === "index") {
+      const indexXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap>
+    <loc>${escapeXml(`${baseUrl}/sitemap.xml`)}</loc>${lastmodDate ? `\n    <lastmod>${escapeXml(lastmodDate)}</lastmod>` : ""}
+  </sitemap>
+</sitemapindex>`;
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.setHeader("Cache-Control", "public, s-maxage=3600");
+      return res.status(200).send(indexXml);
+    }
+
+    const urlNodes = PLATFORM_PUBLIC_DISCOVERY_PATHS.map((entry) => {
+      const loc = `${baseUrl}${entry.path}`;
+      const lastmodTag = lastmodDate ? `\n    <lastmod>${escapeXml(lastmodDate)}</lastmod>` : "";
+      return `  <url>\n    <loc>${escapeXml(loc)}</loc>${lastmodTag}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
+    }).join("\n");
+
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>${escapeXml(`${baseUrl}/`)}</loc>
-  </url>
+${urlNodes}
 </urlset>`;
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Cache-Control", "public, s-maxage=3600");
     return res.status(200).send(xml);
   }
-
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !supabaseAnonKey) {
     return res.status(503).send("Supabase server configuration unavailable");
@@ -70,6 +120,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const canonicalHost = normalizeHostname(tenant.primary_domain || hostname);
+  if (docMode === "index") {
+    const indexXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap>
+    <loc>${escapeXml(`https://${canonicalHost}/sitemap.xml`)}</loc>
+  </sitemap>
+</sitemapindex>`;
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+    return res.status(200).send(indexXml);
+  }
+
   const { data: pages } = await supabase
     .from("public_website_configs")
     .select("page_slug, is_home, robots_directive, last_published_at, canonical_url, include_in_sitemap, seo_config")
@@ -115,7 +177,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
-    urls.set(loc, page.last_published_at ? page.last_published_at.slice(0, 10) : null);
+    urls.set(loc, formatIsoDate(page.last_published_at));
   }
 
   if (urls.size === 0 && pageEntries.length === 0 && rawRows.length > 0) {

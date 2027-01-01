@@ -12,18 +12,43 @@ import { Badge } from "@/components/ui/badge";
 import { AlertCircle } from "lucide-react";
 import { missingPublicEnvVars } from "@/lib/env";
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const normalized = status.toLowerCase();
-  if (["active", "verified", "published", "platform_verified", "connected", "passed", "submitted"].includes(normalized)) {
-    return <Badge variant="success">{status.replace(/_/g, " ")}</Badge>;
+  const display = label ?? status.replace(/_/g, " ");
+  if (
+    [
+      "active",
+      "verified",
+      "published",
+      "platform_verified",
+      "connected",
+      "passed",
+      "submitted",
+      "activated",
+      "payment_verified",
+    ].includes(normalized)
+  ) {
+    return <Badge variant="success">{display}</Badge>;
   }
-  if (["pending", "pending_dns", "verifying", "pending_review", "provisioning", "trialing", "discovered"].includes(normalized)) {
-    return <Badge variant="warning">{status.replace(/_/g, " ")}</Badge>;
+  if (
+    [
+      "pending",
+      "pending_dns",
+      "verifying",
+      "pending_review",
+      "provisioning",
+      "trialing",
+      "discovered",
+      "initiated",
+      "under_review",
+    ].includes(normalized)
+  ) {
+    return <Badge variant="warning">{display}</Badge>;
   }
   if (["failed", "rejected", "suspended", "error", "expired", "canceled", "revoked"].includes(normalized)) {
-    return <Badge variant="destructive">{status.replace(/_/g, " ")}</Badge>;
+    return <Badge variant="destructive">{display}</Badge>;
   }
-  return <Badge variant="secondary">{status.replace(/_/g, " ")}</Badge>;
+  return <Badge variant="secondary">{display}</Badge>;
 }
 
 export function ConfirmDialog({

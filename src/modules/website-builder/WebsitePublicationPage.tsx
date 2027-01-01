@@ -1,18 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, ExternalLink, History, Radio, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ExternalLink,
+  History,
+  Radio,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  XCircle,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { hasPermission } from "@/lib/rbac";
+import { getOwnerBillingBundle } from "@/services/billingService";
+import type { EvaluatedMembershipEntitlements } from "@/lib/billingValidation";
+import { evaluateWebsitePublishReadiness } from "@/lib/prePublishChecks";
 import {
+  extractBrandingFromSettings,
   getWebsiteBuilderBundle,
+  listPharmacyLegalPolicies,
   publishWebsite,
   restoreWebsiteVersionToDraft,
   submitWebsiteForReview,
   unpublishWebsite,
   type WebsiteBuilderBundle,
 } from "@/services/websiteService";
-import type { WebsiteVersion } from "@/types/database";
+import type { PharmacyLegalPolicy, WebsiteVersion } from "@/types/database";
 import { formatDateTime } from "@/utils/formatting";
 import { PageHeader } from "@/components/common/StatCard";
 import { DashboardLoadingSkeleton, EmptyState, ErrorState } from "@/components/common/States";
@@ -26,6 +41,8 @@ export function WebsitePublicationPage() {
   const targetPharmacyId = activePharmacyId ?? memberships[0]?.pharmacy_id ?? null;
 
   const [bundle, setBundle] = useState<WebsiteBuilderBundle | null>(null);
+  const [entitlements, setEntitlements] = useState<EvaluatedMembershipEntitlements | null>(null);
+  const [legalPolicies, setLegalPolicies] = useState<PharmacyLegalPolicy[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<
@@ -43,8 +60,14 @@ export function WebsitePublicationPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await getWebsiteBuilderBundle(targetPharmacyId);
+      const [data, billingData, policies] = await Promise.all([
+        getWebsiteBuilderBundle(targetPharmacyId),
+        getOwnerBillingBundle(targetPharmacyId).catch(() => null),
+        listPharmacyLegalPolicies(targetPharmacyId).catch(() => []),
+      ]);
       setBundle(data);
+      setEntitlements(billingData?.entitlements ?? null);
+      setLegalPolicies(policies);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load publication status.");
     } finally {
@@ -55,6 +78,19 @@ export function WebsitePublicationPage() {
   useEffect(() => {
     void loadState();
   }, [loadState]);
+
+  const readiness = useMemo(() => {
+    if (!bundle) return null;
+    const draftBranding = extractBrandingFromSettings(bundle.settings, bundle.pharmacy, "draft");
+    return evaluateWebsitePublishReadiness({
+      pharmacy: bundle.pharmacy,
+      branding: draftBranding,
+      pages: bundle.pages,
+      legalPolicies,
+      canPublishEntitlement: entitlements ? entitlements.canEditWebsite : true,
+      entitlementMessage: entitlements?.restrictionReason ?? null,
+    });
+  }, [bundle, legalPolicies, entitlements]);
 
   if (isLoading) return <DashboardLoadingSkeleton />;
 
@@ -146,13 +182,82 @@ export function WebsitePublicationPage() {
         </CardContent>
       </Card>
 
+      {readiness ? (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Pre-Publish Compliance &amp; Readiness Checklist</CardTitle>
+                <CardDescription>
+                  Blocking issues prevent unsafe publishing; recommended items remain optional until
+                  relevant to your pharmacy.
+                </CardDescription>
+              </div>
+              <Badge variant={readiness.canPublish ? "success" : "destructive"}>
+                {readiness.canPublish
+                  ? "Ready to Publish"
+                  : `${readiness.blockingErrors.length} Blocking Check(s)`}
+              </Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            {readiness.blockingErrors.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start gap-2.5 rounded-md border border-red-200 bg-red-50/60 p-3 text-red-950"
+              >
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <div>
+                  <p className="font-semibold">[Blocking] {item.title}</p>
+                  <p className="mt-0.5 text-red-900/90">{item.detail}</p>
+                </div>
+              </div>
+            ))}
+
+            {readiness.warnings.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start gap-2.5 rounded-md border border-amber-200 bg-amber-50/50 p-3 text-amber-950"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <div>
+                  <p className="font-semibold">[Recommended] {item.title}</p>
+                  <p className="mt-0.5 text-amber-900/90">{item.detail}</p>
+                </div>
+              </div>
+            ))}
+
+            {readiness.passedChecks.length > 0 ? (
+              <div className="grid gap-2 pt-1 sm:grid-cols-2">
+                {readiness.passedChecks.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start gap-2 rounded border border-emerald-200/80 bg-emerald-50/40 p-2.5 text-emerald-950"
+                  >
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <div>
+                      <p className="font-medium">{item.title}</p>
+                      <p className="text-[11px] text-emerald-900/80">{item.detail}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
       <Card>
         <CardHeader>
           <CardTitle>Release Controls</CardTitle>
           <CardDescription>
             Last published:{" "}
             <strong>{formatDateTime(settings.last_published_at)}</strong> • Approval policy:{" "}
-            <strong>{pharmacy.require_publish_approval ? "Master Admin Approval Required" : "Direct Owner Publish"}</strong>
+            <strong>
+              {pharmacy.require_publish_approval
+                ? "Master Admin Approval Required"
+                : "Direct Owner Publish"}
+            </strong>
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-3">
@@ -162,12 +267,20 @@ export function WebsitePublicationPage() {
 
           {canPublishRole ? (
             requiresApproval ? (
-              <Button variant="teal" onClick={() => void handleSubmitReview()}>
+              <Button
+                variant="teal"
+                disabled={Boolean(readiness && !readiness.canPublish)}
+                onClick={() => void handleSubmitReview()}
+              >
                 <Send className="h-4 w-4" />
                 Submit Draft for Approval
               </Button>
             ) : (
-              <Button variant="teal" onClick={() => setConfirmAction({ type: "publish" })}>
+              <Button
+                variant="teal"
+                disabled={Boolean(readiness && !readiness.canPublish)}
+                onClick={() => setConfirmAction({ type: "publish" })}
+              >
                 <CheckCircle2 className="h-4 w-4" />
                 Publish Website
               </Button>

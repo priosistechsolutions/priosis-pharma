@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { addCalendarMonthsUtc, getMonthsForBillingDuration } from "../../src/lib/membershipPricing.js";
 import type {
   BillingSettings,
   PaymentTransaction,
@@ -14,14 +15,11 @@ export function generateUniqueInvoiceNumber(prefix = "INV", now = new Date()): s
   return `${prefix}-${datePart}-${suffix}`;
 }
 
-export function addBillingPeriod(startDate: Date, cycle: "monthly" | "annual"): Date {
-  const end = new Date(startDate.getTime());
-  if (cycle === "annual") {
-    end.setUTCFullYear(end.getUTCFullYear() + 1);
-  } else {
-    end.setUTCMonth(end.getUTCMonth() + 1);
-  }
-  return end;
+export function addBillingPeriod(
+  startDate: Date,
+  cycle: "monthly" | "half_yearly" | "yearly" | "annual"
+): Date {
+  return addCalendarMonthsUtc(startDate, getMonthsForBillingDuration(cycle));
 }
 
 export async function getOrDefaultBillingSettings(

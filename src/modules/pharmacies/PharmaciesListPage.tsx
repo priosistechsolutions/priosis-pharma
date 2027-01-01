@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import {
   Archive,
   Building2,
@@ -41,6 +42,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 const PAGE_SIZE = 15;
 
 export function PharmaciesListPage() {
+  const isMobile = useIsMobileViewport();
   const [pharmacies, setPharmacies] = useState<Pharmacy[]>([]);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -256,105 +258,174 @@ export function PharmaciesListPage() {
       ) : (
         <Card>
           <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Code &amp; Pharmacy</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Account</TableHead>
-                  <TableHead>Website</TableHead>
-                  <TableHead>Updated</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            {isMobile ? (
+              <div className="divide-y divide-border">
                 {pharmacies.map((pharmacy) => (
-                  <TableRow key={pharmacy.id}>
-                    <TableCell>
-                      <div className="font-medium text-navy-900">
+                  <div key={pharmacy.id} className="space-y-2.5 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
                         <Link
                           to={`/admin/pharmacies/${pharmacy.id}`}
-                          className="hover:text-teal-600 hover:underline"
+                          className="block truncate font-semibold text-navy-900 hover:text-teal-600 hover:underline"
                         >
                           {pharmacy.pharmacy_name}
                         </Link>
+                        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
+                          {pharmacy.pharmacy_code} • /{pharmacy.slug}
+                        </p>
                       </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono">{pharmacy.pharmacy_code}</span>
-                        <span>•</span>
-                        <span>/{pharmacy.slug}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="capitalize">
+                      <Badge variant="outline" className="shrink-0 capitalize">
                         {pharmacy.pharmacy_type}
                       </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <div>
-                        {pharmacy.city}, {pharmacy.district}
-                      </div>
-                      <div>
-                        {pharmacy.state} — {pharmacy.postal_code}
-                      </div>
-                    </TableCell>
-                    <TableCell>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {pharmacy.city}, {pharmacy.state} — {pharmacy.postal_code}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge status={pharmacy.account_status} />
-                    </TableCell>
-                    <TableCell>
                       <StatusBadge status={pharmacy.website_status} />
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {formatDateTime(pharmacy.updated_at)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-1">
-                        <Button asChild size="icon" variant="ghost" aria-label={`View ${pharmacy.pharmacy_name}`}>
-                          <Link to={`/admin/pharmacies/${pharmacy.id}`}>
-                            <Eye className="h-4 w-4" />
-                          </Link>
-                        </Button>
-                        <Button asChild size="icon" variant="ghost" aria-label={`Edit ${pharmacy.pharmacy_name}`}>
-                          <Link to={`/admin/pharmacies/${pharmacy.id}/edit`}>
-                            <Pencil className="h-4 w-4" />
-                          </Link>
-                        </Button>
-                        {!pharmacy.archived_at ? (
-                          <>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              aria-label={
-                                pharmacy.account_status === "active"
-                                  ? `Deactivate ${pharmacy.pharmacy_name}`
-                                  : `Activate ${pharmacy.pharmacy_name}`
-                              }
-                              onClick={() =>
-                                setPendingAction({
-                                  type: pharmacy.account_status === "active" ? "deactivate" : "activate",
-                                  pharmacy,
-                                })
-                              }
-                            >
-                              <Power className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              aria-label={`Archive ${pharmacy.pharmacy_name}`}
-                              onClick={() => setPendingAction({ type: "archive", pharmacy })}
-                            >
-                              <Archive className="h-4 w-4 text-amber-700" />
-                            </Button>
-                          </>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/admin/pharmacies/${pharmacy.id}`}>
+                          <Eye className="h-3.5 w-3.5" />
+                          View
+                        </Link>
+                      </Button>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/admin/pharmacies/${pharmacy.id}/edit`}>
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </Link>
+                      </Button>
+                      {!pharmacy.archived_at ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setPendingAction({
+                                type: pharmacy.account_status === "active" ? "deactivate" : "activate",
+                                pharmacy,
+                              })
+                            }
+                          >
+                            {pharmacy.account_status === "active" ? "Deactivate" : "Activate"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setPendingAction({ type: "archive", pharmacy })}
+                          >
+                            Archive
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
                 ))}
-              </TableBody>
-            </Table>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Code &amp; Pharmacy</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Location</TableHead>
+                    <TableHead>Account</TableHead>
+                    <TableHead>Website</TableHead>
+                    <TableHead>Updated</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pharmacies.map((pharmacy) => (
+                    <TableRow key={pharmacy.id}>
+                      <TableCell>
+                        <div className="font-medium text-navy-900">
+                          <Link
+                            to={`/admin/pharmacies/${pharmacy.id}`}
+                            className="hover:text-teal-600 hover:underline"
+                          >
+                            {pharmacy.pharmacy_name}
+                          </Link>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                          <span className="font-mono">{pharmacy.pharmacy_code}</span>
+                          <span>•</span>
+                          <span>/{pharmacy.slug}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="capitalize">
+                          {pharmacy.pharmacy_type}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <div>
+                          {pharmacy.city}, {pharmacy.district}
+                        </div>
+                        <div>
+                          {pharmacy.state} — {pharmacy.postal_code}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={pharmacy.account_status} />
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge status={pharmacy.website_status} />
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {formatDateTime(pharmacy.updated_at)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button asChild size="icon" variant="ghost" aria-label={`View ${pharmacy.pharmacy_name}`}>
+                            <Link to={`/admin/pharmacies/${pharmacy.id}`}>
+                              <Eye className="h-4 w-4" />
+                            </Link>
+                          </Button>
+                          <Button asChild size="icon" variant="ghost" aria-label={`Edit ${pharmacy.pharmacy_name}`}>
+                            <Link to={`/admin/pharmacies/${pharmacy.id}/edit`}>
+                              <Pencil className="h-4 w-4" />
+                            </Link>
+                          </Button>
+                          {!pharmacy.archived_at ? (
+                            <>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                aria-label={
+                                  pharmacy.account_status === "active"
+                                    ? `Deactivate ${pharmacy.pharmacy_name}`
+                                    : `Activate ${pharmacy.pharmacy_name}`
+                                }
+                                onClick={() =>
+                                  setPendingAction({
+                                    type: pharmacy.account_status === "active" ? "deactivate" : "activate",
+                                    pharmacy,
+                                  })
+                                }
+                              >
+                                <Power className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                aria-label={`Archive ${pharmacy.pharmacy_name}`}
+                                onClick={() => setPendingAction({ type: "archive", pharmacy })}
+                              >
+                                <Archive className="h-4 w-4 text-amber-700" />
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
 
             <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
               <span>

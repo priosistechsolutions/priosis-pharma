@@ -1,6 +1,6 @@
 import { requireSupabaseClient } from "@/services/supabaseClient";
 import { logAuditEvent } from "@/services/auditService";
-import { evaluateExpiryStatus } from "@/lib/complianceExpiry";
+import { evaluateExpiryStatus, evaluateLicenseRetentionOrExpiry } from "@/lib/complianceExpiry";
 import {
   complianceRecordSchema,
   hospitalPriceRecordSchema,
@@ -15,9 +15,11 @@ import type {
   ComplianceRecord,
   ComplianceRecordStatus,
   ComplianceRequirementDefinition,
+  ComplianceReviewStatus,
   DocumentRecord,
   HospitalPriceRecord,
   LicenseStatus,
+  LicenseValidityMode,
   Pharmacist,
   PharmacistRegistrationStatus,
   Pharmacy,
@@ -73,6 +75,7 @@ export async function getMasterComplianceDashboard(filters: {
   organizationId?: string | "all";
   state?: string | "all";
   complianceFilter?: "all" | "expiring" | "expired" | "missing_info" | "pending_docs" | "compliant";
+  reviewStatus?: ComplianceReviewStatus | "all";
   page?: number;
   pageSize?: number;
 } = {}): Promise<MasterComplianceDashboardBundle> {
@@ -86,9 +89,14 @@ export async function getMasterComplianceDashboard(filters: {
       .order("pharmacy_name", { ascending: true }),
     supabase
       .from("pharmacy_licenses")
-      .select("id, pharmacy_id, valid_until, license_status, verification_status")
+      .select(
+        "id, pharmacy_id, license_number, valid_until, validity_mode, retention_fee_due_date, license_status, verification_status"
+      )
       .is("archived_at", null),
-    supabase.from("pharmacists").select("id, pharmacy_id").is("archived_at", null),
+    supabase
+      .from("pharmacists")
+      .select("id, pharmacy_id, registration_number")
+      .is("archived_at", null),
     supabase.from("compliance_records").select("id, pharmacy_id").is("archived_at", null),
     supabase
       .from("documents")
@@ -112,10 +120,17 @@ export async function getMasterComplianceDashboard(filters: {
   const licenses = (licRes.data ?? []) as Array<{
     id: string;
     pharmacy_id: string;
+    license_number?: string;
     valid_until: string | null;
+    validity_mode?: LicenseValidityMode;
+    retention_fee_due_date?: string | null;
     license_status: LicenseStatus;
   }>;
-  const pharmacists = (pharmistRes.data ?? []) as Array<{ id: string; pharmacy_id: string }>;
+  const pharmacists = (pharmistRes.data ?? []) as Array<{
+    id: string;
+    pharmacy_id: string;
+    registration_number?: string;
+  }>;
   const records = (recRes.data ?? []) as Array<{ id: string; pharmacy_id: string }>;
   const docs = (docRes.data ?? []) as Array<{
     id: string;
@@ -143,7 +158,9 @@ export async function getMasterComplianceDashboard(filters: {
     let expiringCount = 0;
     let expiredCount = 0;
     for (const lic of pLic) {
-      const ev = evaluateExpiryStatus(lic.valid_until, lic.license_status);
+      const ev = lic.validity_mode
+        ? evaluateLicenseRetentionOrExpiry(lic)
+        : evaluateExpiryStatus(lic.valid_until, lic.license_status);
       if (ev.state === "expiring_soon") expiringCount += 1;
       if (ev.state === "expired") expiredCount += 1;
     }
@@ -170,11 +187,15 @@ export async function getMasterComplianceDashboard(filters: {
   const searchLower = filters.search?.trim().toLowerCase() ?? "";
   const filtered = allRows.filter((row) => {
     if (searchLower) {
+      const pLic = licenses.filter((l) => l.pharmacy_id === row.pharmacy.id);
+      const pPharm = pharmacists.filter((p) => p.pharmacy_id === row.pharmacy.id);
       const matches =
         row.pharmacy.pharmacy_name.toLowerCase().includes(searchLower) ||
         row.pharmacy.pharmacy_code.toLowerCase().includes(searchLower) ||
         row.pharmacy.city.toLowerCase().includes(searchLower) ||
-        row.pharmacy.state.toLowerCase().includes(searchLower);
+        row.pharmacy.state.toLowerCase().includes(searchLower) ||
+        pLic.some((l) => (l.license_number ?? "").toLowerCase().includes(searchLower)) ||
+        pPharm.some((p) => (p.registration_number ?? "").toLowerCase().includes(searchLower));
       if (!matches) return false;
     }
     if (
@@ -192,6 +213,13 @@ export async function getMasterComplianceDashboard(filters: {
       return false;
     }
     if (filters.state && filters.state !== "all" && row.pharmacy.state !== filters.state) {
+      return false;
+    }
+    if (
+      filters.reviewStatus &&
+      filters.reviewStatus !== "all" &&
+      (row.pharmacy.compliance_review_status ?? "not_submitted") !== filters.reviewStatus
+    ) {
       return false;
     }
     if (filters.complianceFilter && filters.complianceFilter !== "all") {
@@ -392,6 +420,11 @@ export async function savePharmacyLicense(
     holder_name: string;
     valid_from?: string;
     valid_until?: string;
+    validity_mode?: LicenseValidityMode;
+    form_number?: string;
+    retention_fee_due_date?: string;
+    last_retention_paid_at?: string;
+    authority_portal_reference?: string;
     license_status?: LicenseStatus;
     renewal_reference?: string;
     supporting_document_id?: string | null;
@@ -416,7 +449,12 @@ export async function savePharmacyLicense(
     state: d.state,
     holder_name: d.holder_name,
     valid_from: d.valid_from || null,
-    valid_until: d.valid_until || null,
+    valid_until: d.validity_mode === "perpetual_5yr_retention" ? null : d.valid_until || null,
+    validity_mode: d.validity_mode,
+    form_number: d.form_number || null,
+    retention_fee_due_date: d.retention_fee_due_date || null,
+    last_retention_paid_at: d.last_retention_paid_at || null,
+    authority_portal_reference: d.authority_portal_reference || null,
     license_status: d.license_status,
     renewal_reference: d.renewal_reference || null,
     renewal_submitted_at: d.license_status === "renewal_pending" ? new Date().toISOString() : null,
@@ -424,6 +462,7 @@ export async function savePharmacyLicense(
     notes: d.notes || null,
     is_public: d.is_public,
     publication_status: (submitForReview ? "pending_review" : "draft") as PublicationStatus,
+    platform_review_status: (submitForReview ? "submitted" : "not_submitted") as ComplianceReviewStatus,
   };
 
   const query = licenseId
@@ -492,6 +531,7 @@ export async function savePharmacist(
     full_name: string;
     registration_number: string;
     registration_council: string;
+    council_state?: string;
     qualification?: string;
     role_title?: string;
     is_in_charge?: boolean;
@@ -518,6 +558,7 @@ export async function savePharmacist(
     full_name: d.full_name,
     registration_number: d.registration_number,
     registration_council: d.registration_council,
+    council_state: d.council_state || null,
     qualification: d.qualification || null,
     role_title: d.role_title,
     is_in_charge: d.is_in_charge,
@@ -529,6 +570,7 @@ export async function savePharmacist(
     supporting_document_id: d.supporting_document_id ?? null,
     is_public: d.is_public,
     publication_status: (submitForReview ? "pending_review" : "draft") as PublicationStatus,
+    platform_review_status: (submitForReview ? "submitted" : "not_submitted") as ComplianceReviewStatus,
   };
 
   const query = pharmacistId
@@ -911,4 +953,51 @@ export async function reviewHospitalPriceRecord(
     metadata: decision,
   });
   return data as HospitalPriceRecord;
+}
+
+export async function updatePharmacyComplianceGovernance(
+  pharmacyId: string,
+  reviewerId: string,
+  updates: {
+    compliance_review_status: ComplianceReviewStatus;
+    compliance_review_notes?: string | null;
+    compliance_publishing_restricted: boolean;
+    compliance_restriction_reason?: string | null;
+  }
+): Promise<Pharmacy> {
+  const supabase = requireSupabaseClient();
+  const now = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("pharmacies")
+    .update({
+      compliance_review_status: updates.compliance_review_status,
+      compliance_review_notes: updates.compliance_review_notes?.trim() || null,
+      compliance_reviewed_by: reviewerId,
+      compliance_reviewed_at: now,
+      compliance_publishing_restricted: updates.compliance_publishing_restricted,
+      compliance_restriction_reason: updates.compliance_publishing_restricted
+        ? updates.compliance_restriction_reason?.trim() ||
+          "Compliance review correction required before public deployment."
+        : null,
+    })
+    .eq("id", pharmacyId)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message ?? "Failed to update pharmacy compliance governance.");
+  }
+
+  await logAuditEvent({
+    action: "compliance.pharmacy_governance_reviewed",
+    resourceType: "pharmacy",
+    resourceId: pharmacyId,
+    pharmacyId,
+    metadata: {
+      compliance_review_status: updates.compliance_review_status,
+      compliance_publishing_restricted: updates.compliance_publishing_restricted,
+    },
+  });
+
+  return data as Pharmacy;
 }

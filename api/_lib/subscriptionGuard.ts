@@ -1,6 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { evaluateSubscriptionAccess } from "../../src/lib/billingValidation.js";
-import type { PlanFeatureFlags, Subscription, SubscriptionPlan } from "../../src/types/database.js";
+import {
+  evaluateMembershipEntitlements,
+  evaluateSubscriptionAccess,
+} from "../../src/lib/billingValidation.js";
+import type {
+  BillingSettings,
+  FeatureEntitlementMatrix,
+  PlanFeatureFlags,
+  Subscription,
+  SubscriptionPlan,
+} from "../../src/types/database.js";
 
 export interface SubscriptionCheckResult {
   enforced: boolean;
@@ -18,9 +27,38 @@ function subscriptionCheckUnavailable(reason: string): SubscriptionCheckResult {
   };
 }
 
+function mapFeatureFlagToEntitlement(
+  feature: keyof PlanFeatureFlags
+): keyof FeatureEntitlementMatrix | null {
+  switch (feature) {
+    case "customDomains":
+      return "customDomains";
+    case "googleSearchConsole":
+      return "googleSearchConsole";
+    case "googleBusinessProfile":
+      return "googleBusinessProfile";
+    case "seoAuditEngine":
+      return "advancedSeo";
+    case "prioritySupport":
+      return "advancedAnalytics";
+    case "advancedWebsiteBuilder":
+      return "advancedCustomization";
+    case "advancedAnimations":
+      return "advancedAnimations";
+    case "removePlatformBranding":
+      return "removePlatformBranding";
+    case "staffManagement":
+      return "staffManagement";
+    case "advancedAnalytics":
+      return "advancedAnalytics";
+    default:
+      return null;
+  }
+}
+
 /**
- * Enforces server-side subscription plan limits and status.
- * Legacy pharmacies without a subscription record remain backward compatible.
+ * Enforces server-side subscription plan limits, Free Trial vs Premium entitlements,
+ * and expired/suspended access guards.
  * Database errors and invalid subscription configuration fail closed.
  */
 export async function checkPharmacySubscriptionLimit(
@@ -29,6 +67,7 @@ export async function checkPharmacySubscriptionLimit(
   options: {
     feature?: keyof PlanFeatureFlags;
     addingCustomDomain?: boolean;
+    addingStaffMember?: boolean;
   }
 ): Promise<SubscriptionCheckResult> {
   const { data: subRow, error: subErr } = await admin
@@ -77,7 +116,7 @@ export async function checkPharmacySubscriptionLimit(
 
   const { data: settingsRow, error: settingsErr } = await admin
     .from("billing_settings")
-    .select("grace_period_days")
+    .select("grace_period_days, trial_entitlements, premium_entitlements, expired_allow_editing")
     .eq("setting_key", "default")
     .maybeSingle();
 
@@ -87,11 +126,11 @@ export async function checkPharmacySubscriptionLimit(
     );
   }
 
+  const billingSettings = (settingsRow as Partial<BillingSettings> | null) ?? undefined;
   const evaluated = evaluateSubscriptionAccess({
     subscription: sub,
     plan,
-    gracePeriodDays:
-      (settingsRow as { grace_period_days?: number } | null)?.grace_period_days ?? 7,
+    gracePeriodDays: billingSettings?.grace_period_days ?? 7,
   });
 
   if (!evaluated.hasPaidFeatureAccess) {
@@ -101,20 +140,50 @@ export async function checkPharmacySubscriptionLimit(
       statusCode: 402,
       reason:
         evaluated.restrictionReason ||
-        "Subscription is inactive or expired. Renew in Pharmacy Billing to restore paid features.",
+        "Membership is inactive or expired. Renew via Pharmacy Billing to restore membership features.",
     };
   }
 
-  if (options.feature && !evaluated.featureFlags[options.feature]) {
-    return {
-      enforced: true,
-      allowed: false,
-      statusCode: 403,
-      reason: `Your current plan (${plan.name}) does not include ${options.feature}. Upgrade in Billing to unlock this capability.`,
-    };
+  const membershipEntitlements = evaluateMembershipEntitlements({
+    subscription: sub,
+    plan,
+    billingSettings,
+  });
+
+  if (options.feature) {
+    const entitlementKey = mapFeatureFlagToEntitlement(options.feature);
+    const hasEntitlement = entitlementKey
+      ? Boolean(membershipEntitlements.entitlements[entitlementKey])
+      : true;
+    const planFlagDefined =
+      plan.feature_flags &&
+      typeof plan.feature_flags[options.feature] === "boolean";
+    const hasPlanFlag = planFlagDefined ? Boolean(plan.feature_flags[options.feature]) : true;
+
+    if (!hasEntitlement || !hasPlanFlag) {
+      return {
+        enforced: true,
+        allowed: false,
+        statusCode: 403,
+        reason:
+          membershipEntitlements.tier === "trial"
+            ? "This capability requires PRIOSIS Premium Membership. Open Billing to send a WhatsApp upgrade enquiry."
+            : `Your current membership (${plan.name}) does not include ${options.feature}.`,
+      };
+    }
   }
 
   if (options.addingCustomDomain) {
+    if (!membershipEntitlements.entitlements.customDomains) {
+      return {
+        enforced: true,
+        allowed: false,
+        statusCode: 403,
+        reason:
+          "Custom domains require an active PRIOSIS Premium Membership. Upgrade via Membership Billing to connect your custom domain.",
+      };
+    }
+
     const { data: existingDomains, error: domainsErr } = await admin
       .from("domains")
       .select("id")
@@ -130,13 +199,24 @@ export async function checkPharmacySubscriptionLimit(
     }
 
     const count = existingDomains.length;
-
     if (count >= evaluated.maxCustomDomains) {
       return {
         enforced: true,
         allowed: false,
         statusCode: 403,
         reason: `Plan domain limit reached (${count}/${evaluated.maxCustomDomains} custom domains on ${plan.name}). Upgrade your subscription to add more domains.`,
+      };
+    }
+  }
+
+  if (options.addingStaffMember) {
+    if (!membershipEntitlements.entitlements.staffManagement) {
+      return {
+        enforced: true,
+        allowed: false,
+        statusCode: 403,
+        reason:
+          "Adding pharmacy staff members requires an active PRIOSIS Premium Membership.",
       };
     }
   }

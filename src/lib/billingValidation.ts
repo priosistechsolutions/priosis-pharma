@@ -26,8 +26,11 @@ export const subscriptionPlanSchema = z.object({
   name: z.string().trim().min(2, "Plan name must be at least 2 characters.").max(80),
   description: z.string().trim().max(400).nullable().optional(),
   monthly_price_inr: z.number().min(0, "Monthly price cannot be negative.").max(1_000_000),
+  half_yearly_price_inr: z.number().min(0, "Half-yearly price cannot be negative.").max(5_000_000).nullable().optional(),
   annual_price_inr: z.number().min(0, "Annual price cannot be negative.").max(10_000_000),
-  trial_days: z.number().int().min(0).max(90).default(14),
+  half_yearly_discount_percent: z.number().min(0).max(100).default(5),
+  annual_discount_percent: z.number().min(0).max(100).default(12),
+  trial_days: z.number().int().min(0).max(90).default(7),
   max_custom_domains: z.number().int().min(1).max(50).default(1),
   max_staff_members: z.number().int().min(1).max(500).default(3),
   max_websites: z.number().int().min(1).max(20).default(1),
@@ -66,12 +69,22 @@ export const billingSettingsSchema = z.object({
     .regex(/^[A-Z0-9]{2,3}$/, "Invoice prefix must contain 2-3 uppercase letters or digits.")
     .default("INV"),
   notes: z.string().trim().max(400).nullable().optional(),
+  razorpay_active: z.boolean().default(false),
+  manual_upi_id: z.string().trim().max(120).nullable().optional(),
+  manual_payment_instructions: z.string().trim().max(600).nullable().optional(),
+  expired_public_site_mode: z
+    .enum(["keep_live_read_only", "show_expired_notice", "take_offline"])
+    .default("show_expired_notice"),
+  expired_allow_editing: z.boolean().default(false),
+  tax_configuration_status: z
+    .enum(["unresolved_pending_advisor_review", "disabled_exempt", "configured_gst"])
+    .default("unresolved_pending_advisor_review"),
 });
 
 export const checkoutOrderRequestSchema = z.object({
   pharmacyId: z.string().uuid("Select a valid pharmacy."),
   planId: z.string().uuid("Select a valid subscription plan."),
-  billingCycle: z.enum(["monthly", "annual"]),
+  billingCycle: z.enum(["monthly", "half_yearly", "yearly", "annual"]),
 });
 
 export const verifyPaymentRequestSchema = z.object({
@@ -368,5 +381,192 @@ export function evaluateSubscriptionAccess(params: {
     inGracePeriod: false,
     graceDaysRemaining: 0,
     restrictionReason: null,
+  };
+}
+
+import type { BillingSettings, FeatureEntitlementMatrix } from "../types/database.js";
+
+export const DEFAULT_TRIAL_ENTITLEMENTS: FeatureEntitlementMatrix = {
+  pharmacyDashboard: true,
+  businessProfile: true,
+  basicWebsiteBuilder: true,
+  basicTemplatesOnly: true,
+  limitedCustomization: true,
+  websitePreview: true,
+  basicHostedPublishing: true,
+  premiumTemplates: false,
+  advancedCustomization: false,
+  advancedAnimations: false,
+  customDomains: false,
+  advancedSeo: false,
+  googleSearchConsole: false,
+  googleBusinessProfile: false,
+  staffManagement: false,
+  advancedAnalytics: false,
+  removePlatformBranding: false,
+};
+
+export const DEFAULT_PREMIUM_ENTITLEMENTS: FeatureEntitlementMatrix = {
+  pharmacyDashboard: true,
+  businessProfile: true,
+  basicWebsiteBuilder: true,
+  basicTemplatesOnly: false,
+  limitedCustomization: false,
+  websitePreview: true,
+  basicHostedPublishing: true,
+  premiumTemplates: true,
+  advancedCustomization: true,
+  advancedAnimations: true,
+  customDomains: true,
+  advancedSeo: true,
+  googleSearchConsole: true,
+  googleBusinessProfile: true,
+  staffManagement: true,
+  advancedAnalytics: true,
+  removePlatformBranding: true,
+};
+
+export const RESTRICTED_EXPIRED_ENTITLEMENTS: FeatureEntitlementMatrix = {
+  pharmacyDashboard: true,
+  businessProfile: false,
+  basicWebsiteBuilder: false,
+  basicTemplatesOnly: true,
+  limitedCustomization: true,
+  websitePreview: true,
+  basicHostedPublishing: false,
+  premiumTemplates: false,
+  advancedCustomization: false,
+  advancedAnimations: false,
+  customDomains: false,
+  advancedSeo: false,
+  googleSearchConsole: false,
+  googleBusinessProfile: false,
+  staffManagement: false,
+  advancedAnalytics: false,
+  removePlatformBranding: false,
+};
+
+export interface EvaluatedMembershipEntitlements {
+  tier: "trial" | "premium" | "complimentary" | "grace_period" | "expired" | "suspended" | "none";
+  effectiveState: EffectiveSubscriptionState;
+  isTrial: boolean;
+  isComplimentary: boolean;
+  isExpiredOrRestricted: boolean;
+  daysRemaining: number | null;
+  expiresAt: string | null;
+  entitlements: FeatureEntitlementMatrix;
+  canEditWebsite: boolean;
+  canPublishWebsite: boolean;
+  canManageBilling: true;
+  restrictionReason: string | null;
+}
+
+export function evaluateMembershipEntitlements(params: {
+  subscription: Subscription | null;
+  plan: SubscriptionPlan | null;
+  billingSettings?: Partial<BillingSettings> | null;
+  now?: Date;
+}): EvaluatedMembershipEntitlements {
+  const now = params.now ?? new Date();
+  const baseAccess = evaluateSubscriptionAccess({
+    subscription: params.subscription,
+    plan: params.plan,
+    gracePeriodDays: params.billingSettings?.grace_period_days ?? 7,
+    now,
+  });
+
+  const sub = params.subscription;
+  const trialMatrix: FeatureEntitlementMatrix = {
+    ...DEFAULT_TRIAL_ENTITLEMENTS,
+    ...(params.billingSettings?.trial_entitlements ?? {}),
+  };
+  const premiumMatrix: FeatureEntitlementMatrix = {
+    ...DEFAULT_PREMIUM_ENTITLEMENTS,
+    ...(params.billingSettings?.premium_entitlements ?? {}),
+  };
+
+  if (!sub || baseAccess.effectiveState === "none") {
+    return {
+      tier: "none",
+      effectiveState: "none",
+      isTrial: false,
+      isComplimentary: false,
+      isExpiredOrRestricted: true,
+      daysRemaining: 0,
+      expiresAt: null,
+      entitlements: RESTRICTED_EXPIRED_ENTITLEMENTS,
+      canEditWebsite: false,
+      canPublishWebsite: false,
+      canManageBilling: true,
+      restrictionReason: baseAccess.restrictionReason,
+    };
+  }
+
+  const rawExpiry =
+    sub.status === "trialing"
+      ? (sub.trial_ends_at ?? sub.current_period_end ?? sub.renewal_date)
+      : (sub.current_period_end ?? sub.renewal_date);
+  const expiryMs = rawExpiry ? Date.parse(rawExpiry) : NaN;
+  const daysRemaining = Number.isFinite(expiryMs)
+    ? Math.max(0, Math.ceil((expiryMs - now.getTime()) / 86_400_000))
+    : null;
+
+  if (baseAccess.effectiveState === "trialing") {
+    return {
+      tier: "trial",
+      effectiveState: "trialing",
+      isTrial: true,
+      isComplimentary: false,
+      isExpiredOrRestricted: false,
+      daysRemaining,
+      expiresAt: rawExpiry ?? null,
+      entitlements: trialMatrix,
+      canEditWebsite: trialMatrix.basicWebsiteBuilder,
+      canPublishWebsite: trialMatrix.basicHostedPublishing,
+      canManageBilling: true,
+      restrictionReason: null,
+    };
+  }
+
+  if (baseAccess.effectiveState === "active" || baseAccess.effectiveState === "grace_period") {
+    const isComp = Boolean(sub.is_complimentary || sub.activation_source === "complimentary");
+    return {
+      tier:
+        baseAccess.effectiveState === "grace_period"
+          ? "grace_period"
+          : isComp
+            ? "complimentary"
+            : "premium",
+      effectiveState: baseAccess.effectiveState,
+      isTrial: false,
+      isComplimentary: isComp,
+      isExpiredOrRestricted: false,
+      daysRemaining,
+      expiresAt: rawExpiry ?? null,
+      entitlements: premiumMatrix,
+      canEditWebsite: true,
+      canPublishWebsite: true,
+      canManageBilling: true,
+      restrictionReason: baseAccess.restrictionReason,
+    };
+  }
+
+  const allowExpiredEditing = Boolean(params.billingSettings?.expired_allow_editing);
+  const isSuspended = baseAccess.effectiveState === "paused";
+  return {
+    tier: isSuspended ? "suspended" : "expired",
+    effectiveState: baseAccess.effectiveState,
+    isTrial: false,
+    isComplimentary: Boolean(sub.is_complimentary),
+    isExpiredOrRestricted: true,
+    daysRemaining: 0,
+    expiresAt: rawExpiry ?? null,
+    entitlements: allowExpiredEditing
+      ? { ...RESTRICTED_EXPIRED_ENTITLEMENTS, businessProfile: true, basicWebsiteBuilder: true }
+      : RESTRICTED_EXPIRED_ENTITLEMENTS,
+    canEditWebsite: allowExpiredEditing,
+    canPublishWebsite: false,
+    canManageBilling: true,
+    restrictionReason: baseAccess.restrictionReason,
   };
 }

@@ -142,6 +142,51 @@ Deno.serve(async (req: Request) => {
         const scopeCheck = await authorizePharmacyScope(admin, actor, body.pharmacyId, body.role);
         if (scopeCheck instanceof Response) return scopeCheck;
         resolvedOrgId = scopeCheck.organizationId;
+
+        // Enforce membership entitlements & staff quota for non-super-admin staff invitations
+        if (actor.role !== "super_admin") {
+          const [{ data: sub }, { data: billingSettings }] = await Promise.all([
+            admin
+              .from("subscriptions")
+              .select("status, plan_id, trial_ends_at, current_period_end, renewal_date, grace_period_ends_at")
+              .eq("pharmacy_id", body.pharmacyId)
+              .eq("is_current", true)
+              .maybeSingle(),
+            admin
+              .from("billing_settings")
+              .select("trial_entitlements, premium_entitlements")
+              .eq("setting_key", "default")
+              .maybeSingle(),
+          ]);
+
+          if (sub) {
+            const nowMs = Date.now();
+            if (sub.status === "paused" || sub.status === "expired") {
+              return reply(
+                { error: "Membership has expired or is paused. Renew your membership to manage staff." },
+                402
+              );
+            }
+            if (sub.status === "trialing") {
+              const trialStaffAllowed = Boolean(
+                (billingSettings?.trial_entitlements as Record<string, unknown> | null)?.staffManagement
+              );
+              const trialEndMs = sub.trial_ends_at ? Date.parse(sub.trial_ends_at) : 0;
+              if (trialEndMs && trialEndMs < nowMs) {
+                return reply(
+                  { error: "Free trial has expired. Upgrade to Premium Membership to add staff." },
+                  402
+                );
+              }
+              if (!trialStaffAllowed) {
+                return reply(
+                  { error: "Staff management requires PRIOSIS Premium Membership. Upgrade in Pharmacy Billing." },
+                  403
+                );
+              }
+            }
+          }
+        }
       }
 
       const { data: existingProfile } = await admin
