@@ -1,4 +1,9 @@
 import {
+  membershipReviewRequestSchema,
+  membershipReviewResponseSchema,
+} from "../src/lib/membershipEnquiryReviewValidation.js";
+
+import {
   masterMembershipEnquiryQuerySchema,
   masterMembershipEnquiryResponseSchema,
 } from "../src/lib/masterMembershipEnquiryValidation.js";
@@ -158,6 +163,122 @@ export function createBillingHandler(
     return res.status(actorOrErr.status).json({ error: actorOrErr.message });
   }
   const actor = actorOrErr;
+
+  // Master Admin enquiry review. No payment or activation.
+  if (
+    req.body?.action === "review_membership_enquiry" ||
+    req.query.action === "review_membership_enquiry"
+  ) {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (actor.role !== "super_admin") {
+      return res.status(403).json({
+        error: "Forbidden: Master Admin role required.",
+      });
+    }
+
+    if (Object.keys(req.query).length !== 0) {
+      return res.status(400).json({
+        error: "Invalid review query.",
+      });
+    }
+
+    const parsed =
+      membershipReviewRequestSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid membership review request.",
+      });
+    }
+
+    const unavailable = {
+      error: "Membership review is temporarily unavailable.",
+    };
+
+    try {
+      const rateLimit = await enforceOnboardingRateLimit(
+        admin,
+        actor.userId,
+        "review_membership_enquiry"
+      );
+
+      if (!rateLimit.allowed) {
+        if (rateLimit.status === 429) {
+          res.setHeader(
+            "Retry-After",
+            String(rateLimit.retryAfterSeconds)
+          );
+        }
+
+        return res.status(rateLimit.status).json({
+          error: rateLimit.message,
+        });
+      }
+
+      const { data, error } = await admin.rpc(
+        "review_membership_enquiry",
+        {
+          p_actor_id: actor.userId,
+          p_enquiry_id: parsed.data.enquiryId,
+          p_status: parsed.data.status,
+          p_notes: parsed.data.notes || null,
+        }
+      );
+
+      if (error) {
+        if (error.code === "42501") {
+          return res.status(403).json({
+            error: "Administrator access required.",
+          });
+        }
+
+        if (error.code === "22023") {
+          return res.status(400).json({
+            error: "Invalid review request.",
+          });
+        }
+
+        return res.status(503).json(unavailable);
+      }
+
+      if (data?.outcome === "not_found") {
+        return res.status(404).json({
+          error: "Membership enquiry not found.",
+        });
+      }
+
+      if (
+        ["unavailable", "invalid_status",
+          "payment_attempt_exists"].includes(data?.outcome)
+      ) {
+        return res.status(409).json({
+          error: "Enquiry cannot be reviewed. Refresh its status.",
+        });
+      }
+
+      const response =
+        membershipReviewResponseSchema.safeParse(data);
+
+      if (
+        !response.success ||
+        response.data.enquiryId.toLowerCase() !==
+          parsed.data.enquiryId.toLowerCase() ||
+        response.data.status !== parsed.data.status
+      ) {
+        return res.status(503).json(unavailable);
+      }
+
+      return res.status(200).json(response.data);
+    } catch {
+      return res.status(503).json(unavailable);
+    }
+  }
 
   // Read-only Master Admin membership enquiry dashboard.
   if (

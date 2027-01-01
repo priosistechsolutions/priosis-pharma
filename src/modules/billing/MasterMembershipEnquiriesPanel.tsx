@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { MembershipReviewStatus } from "@/lib/membershipEnquiryReviewValidation";
 
 import {
   getMasterMembershipEnquiries,
+  reviewMembershipEnquiry,
   type MasterMembershipEnquiryFilters,
 } from "@/services/billingService";
 
@@ -100,6 +102,19 @@ function MembershipEnquiriesContent({
     useState<10 | 25 | 50 | 100>(25);
 
   const [refresh, setRefresh] = useState(0);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reviewNotes, setReviewNotes] = useState("");
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState("");
+  const reviewLock = useRef(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const requestKey = JSON.stringify([
     accountId,
@@ -140,6 +155,73 @@ function MembershipEnquiriesContent({
     failure.authorization === authorization;
 
   const loading = current && !data && !error;
+
+  async function submitReview(
+    enquiryId: string,
+    nextStatus: MembershipReviewStatus
+  ) {
+    if (
+      reviewLock.current ||
+      !authorization.isCurrent() ||
+      authorization.accountId !== accountId ||
+      reviewId !== enquiryId
+    ) {
+      return;
+    }
+
+    const row = data?.enquiries.find(
+      item => item.enquiryId === enquiryId
+    );
+
+    if (
+      !row ||
+      !["pending", "under_review"].includes(row.effectiveStatus) ||
+      Date.now() >= Date.parse(row.expiresAt)
+    ) {
+      setReviewFeedback("Enquiry unavailable. Refresh its status.");
+      return;
+    }
+
+    if (
+      nextStatus !== "under_review" &&
+      !window.confirm(
+        `${nextStatus === "approved" ? "Approve" : "Reject"} this enquiry? No payment or subscription will be activated.`
+      )
+    ) {
+      return;
+    }
+
+    reviewLock.current = true;
+    setReviewBusy(true);
+    setReviewFeedback("");
+
+    try {
+      await reviewMembershipEnquiry(
+        enquiryId,
+        nextStatus,
+        reviewNotes,
+        accountId,
+        authorization
+      );
+
+      if (mounted.current && authorization.isCurrent()) {
+        setReviewFeedback("Membership enquiry updated.");
+        setReviewId(null);
+        setReviewNotes("");
+        setRefresh(value => value + 1);
+      }
+    } catch {
+      if (mounted.current && authorization.isCurrent()) {
+        setReviewFeedback(
+          "Unable to confirm the review. Refresh before retrying."
+        );
+        setRefresh(value => value + 1);
+      }
+    } finally {
+      reviewLock.current = false;
+      if (mounted.current) setReviewBusy(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -240,8 +322,8 @@ function MembershipEnquiriesContent({
 
       <div className="rounded-lg border bg-muted/30 p-3 text-sm">
         Enquiries are not confirmed payments.
-        Approval and subscription activation are not
-        available in this panel.
+        Approval records an administrative decision only.
+        No payment or subscription is activated.
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
@@ -342,6 +424,12 @@ function MembershipEnquiriesContent({
         </button>
       </div>
 
+      {reviewFeedback && (
+        <p role="status" className="rounded-lg border p-3 text-sm">
+          {reviewFeedback}
+        </p>
+      )}
+
       {loading && (
         <p role="status" className="py-8 text-center text-sm">
           Loading membership enquiries...
@@ -375,6 +463,7 @@ function MembershipEnquiriesContent({
                     "Created",
                     "Expires",
                     "Enquiry ID",
+                    "Actions",
                   ].map(label => (
                     <th
                       key={label}
@@ -434,13 +523,99 @@ function MembershipEnquiriesContent({
                         {row.enquiryId}
                       </code>
                     </td>
+
+                    <td className="p-3">
+                      {["pending", "under_review"].includes(
+                        row.effectiveStatus
+                      ) ? (
+                        reviewId === row.enquiryId ? (
+                          <div className="min-w-64 space-y-2">
+                            <label className="grid gap-1 text-xs">
+                              Review notes
+                              <textarea
+                                className={controlClass}
+                                maxLength={1000}
+                                rows={3}
+                                value={reviewNotes}
+                                disabled={reviewBusy}
+                                onChange={event =>
+                                  setReviewNotes(event.target.value)
+                                }
+                              />
+                            </label>
+
+                            <button
+                              type="button"
+                              className={`${buttonClass} w-full`}
+                              disabled={reviewBusy}
+                              onClick={() => void submitReview(
+                                row.enquiryId, "under_review"
+                              )}
+                            >
+                              Mark Under Review
+                            </button>
+
+                            <button
+                              type="button"
+                              className="w-full rounded-md bg-emerald-600 px-3 py-2 text-white disabled:opacity-50"
+                              disabled={reviewBusy}
+                              onClick={() => void submitReview(
+                                row.enquiryId, "approved"
+                              )}
+                            >
+                              Approve Enquiry
+                            </button>
+
+                            <button
+                              type="button"
+                              className="w-full rounded-md bg-red-600 px-3 py-2 text-white disabled:opacity-50"
+                              disabled={reviewBusy}
+                              onClick={() => void submitReview(
+                                row.enquiryId, "rejected"
+                              )}
+                            >
+                              Reject Enquiry
+                            </button>
+
+                            <button
+                              type="button"
+                              className={`${buttonClass} w-full`}
+                              disabled={reviewBusy}
+                              onClick={() => {
+                                setReviewId(null);
+                                setReviewNotes("");
+                              }}
+                            >
+                              Close
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className={buttonClass}
+                            disabled={reviewBusy}
+                            onClick={() => {
+                              setReviewId(row.enquiryId);
+                              setReviewNotes("");
+                              setReviewFeedback("");
+                            }}
+                          >
+                            Review Enquiry
+                          </button>
+                        )
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          No actions available
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
 
                 {data.enquiries.length === 0 && (
                   <tr>
                     <td
-                      colSpan={7}
+                      colSpan={8}
                       className="p-10 text-center text-muted-foreground"
                     >
                       No membership enquiries found.

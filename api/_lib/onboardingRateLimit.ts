@@ -7,6 +7,10 @@ import {
 } from "./atomicRateLimit.js";
 
 const ONBOARDING_RATE_LIMITS = {
+  review_membership_enquiry: {
+    maxRequests: 20,
+    windowSeconds: 60,
+  },
   master_membership_enquiries: {
     maxRequests: 60,
     windowSeconds: 60,
@@ -54,6 +58,7 @@ const ONBOARDING_RATE_LIMITS = {
 } as const;
 
 const actionSchema = z.enum([
+  "review_membership_enquiry",
   "master_membership_enquiries",
   "onboarding_status",
   "onboarding_plans",

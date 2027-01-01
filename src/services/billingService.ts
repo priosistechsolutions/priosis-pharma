@@ -1,4 +1,11 @@
 import {
+  membershipReviewRequestSchema,
+  membershipReviewResponseSchema,
+  type MembershipReviewStatus,
+  type MembershipReviewResponse,
+} from "@/lib/membershipEnquiryReviewValidation";
+
+import {
   masterMembershipEnquiryQuerySchema,
   masterMembershipEnquiryResponseSchema,
   type MasterMembershipEnquiryResponse,
@@ -1064,4 +1071,54 @@ export async function getMasterMembershipEnquiries(
   }
 
   return result;
+}
+
+export async function reviewMembershipEnquiry(
+  enquiryId: string,
+  status: MembershipReviewStatus,
+  notes: string,
+  expectedAccountId: string,
+  authorization: BillingSessionAuthorization
+): Promise<MembershipReviewResponse> {
+  const parsed = membershipReviewRequestSchema.safeParse({
+    action: "review_membership_enquiry",
+    enquiryId,
+    status,
+    notes,
+  });
+
+  if (!parsed.success) {
+    throw new Error("Invalid membership review request.");
+  }
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  const raw = await callBillingApi<unknown>(
+    "POST",
+    parsed.data,
+    expectedAccountId,
+    authorization
+  );
+
+  assertBillingSessionCurrent(
+    authorization,
+    expectedAccountId
+  );
+
+  const response =
+    membershipReviewResponseSchema.safeParse(raw);
+
+  if (
+    !response.success ||
+    response.data.enquiryId.toLowerCase() !==
+      enquiryId.toLowerCase() ||
+    response.data.status !== status
+  ) {
+    throw new Error("Invalid membership review response.");
+  }
+
+  return response.data;
 }
