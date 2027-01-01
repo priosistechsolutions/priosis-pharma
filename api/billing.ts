@@ -1,4 +1,8 @@
 import {
+  masterMembershipEnquiryQuerySchema,
+  masterMembershipEnquiryResponseSchema,
+} from "../src/lib/masterMembershipEnquiryValidation.js";
+import {
   createMembershipEnquiryRequestSchema,
   membershipEnquiryRpcResponseSchema,
   membershipEnquiryResponseSchema,
@@ -154,6 +158,158 @@ export function createBillingHandler(
     return res.status(actorOrErr.status).json({ error: actorOrErr.message });
   }
   const actor = actorOrErr;
+
+  // Read-only Master Admin membership enquiry dashboard.
+  if (
+    req.query.action === "master_membership_enquiries" ||
+    req.body?.action === "master_membership_enquiries"
+  ) {
+    if (req.method !== "GET") {
+      res.setHeader("Allow", "GET");
+
+      return res.status(405).json({
+        error: "Method not allowed.",
+      });
+    }
+
+    if (actor.role !== "super_admin") {
+      return res.status(403).json({
+        error: "Forbidden: Master Admin role required.",
+      });
+    }
+
+    const body = req.body;
+
+    if (
+      body !== undefined &&
+      body !== null &&
+      body !== "" &&
+      !(
+        typeof body === "object" &&
+        !Array.isArray(body) &&
+        Object.getPrototypeOf(body) === Object.prototype &&
+        Object.keys(body).length === 0
+      )
+    ) {
+      return res.status(400).json({
+        error: "Invalid membership enquiry request body.",
+      });
+    }
+
+    const parsed =
+      masterMembershipEnquiryQuerySchema.safeParse(req.query);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid membership enquiry filters.",
+      });
+    }
+
+    const query = parsed.data;
+
+    const unavailable = {
+      error: "Membership enquiries are temporarily unavailable.",
+    };
+
+    try {
+      const rateLimit = await enforceOnboardingRateLimit(
+        admin,
+        actor.userId,
+        "master_membership_enquiries"
+      );
+
+      if (!rateLimit.allowed) {
+        if (rateLimit.status === 429) {
+          res.setHeader(
+            "Retry-After",
+            String(rateLimit.retryAfterSeconds)
+          );
+        }
+
+        return res.status(rateLimit.status).json({
+          error: rateLimit.message,
+        });
+      }
+
+      const { data, error } = await admin.rpc(
+        "list_master_membership_enquiries",
+        {
+          p_actor_id: actor.userId,
+          p_page: query.page,
+          p_page_size: query.pageSize,
+          p_status: query.status,
+          p_plan_id: query.planId ?? null,
+          p_search: query.search || null,
+          p_created_from: query.createdFrom ?? null,
+          p_created_to: query.createdTo ?? null,
+        }
+      );
+
+      if (error) {
+        if (error.code === "42501") {
+          return res.status(403).json({
+            error: "Forbidden: Master Admin role required.",
+          });
+        }
+
+        return res.status(503).json(unavailable);
+      }
+
+      const response =
+        masterMembershipEnquiryResponseSchema.safeParse(data);
+
+      if (!response.success) {
+        return res.status(503).json(unavailable);
+      }
+
+      const result = response.data;
+
+      if (
+        result.pagination.page !== query.page ||
+        result.pagination.pageSize !== query.pageSize ||
+        result.pagination.total > result.counts.total
+      ) {
+        return res.status(503).json(unavailable);
+      }
+
+      const invalidRow = result.enquiries.some(row =>
+        (
+          query.status !== "all" &&
+          row.effectiveStatus !== query.status
+        ) ||
+        (
+          query.planId !== undefined &&
+          row.planId.toLowerCase() !== query.planId.toLowerCase()
+        ) ||
+        (
+          query.createdFrom !== undefined &&
+          Date.parse(row.createdAt) < Date.parse(query.createdFrom)
+        ) ||
+        (
+          query.createdTo !== undefined &&
+          Date.parse(row.createdAt) > Date.parse(query.createdTo)
+        )
+      );
+
+      if (invalidRow) {
+        return res.status(503).json(unavailable);
+      }
+
+      const uniqueIds = new Set(
+        result.enquiries.map(row => row.enquiryId.toLowerCase())
+      );
+
+      if (uniqueIds.size !== result.enquiries.length) {
+        return res.status(503).json(unavailable);
+      }
+
+      return res.status(200).json(result);
+
+    } catch {
+      return res.status(503).json(unavailable);
+    }
+  }
+
 
   // Authenticated payment reconciliation.
   // Disabled by default until gateway integration is approved.
