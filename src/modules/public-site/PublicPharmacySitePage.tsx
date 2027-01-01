@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { AlertTriangle } from "lucide-react";
 import type { TenantResolutionState } from "@/types/tenant";
+import { getSupabaseClient } from "@/services/supabaseClient";
 import {
   fetchPublishedWebsiteBundle,
   type PublicPharmacyWebsiteBundle,
@@ -49,6 +50,7 @@ export function PublicPharmacySitePage({
   const activePage = resolveActivePageKey(params["*"]);
 
   const [bundle, setBundle] = useState<PublicPharmacyWebsiteBundle | null>(null);
+  const [availability, setAvailability] = useState<"active" | "expired_notice" | "offline">("active");
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,7 +80,26 @@ export function PublicPharmacySitePage({
       setError(null);
       try {
         const result = await fetchPublishedWebsiteBundle(lookup);
-        if (active) setBundle(result);
+        let siteAvailability: "active" | "expired_notice" | "offline" = "active";
+        if (result?.site.pharmacy_id) {
+          try {
+            const client = getSupabaseClient();
+            if (client) {
+              const { data } = await client.rpc("get_pharmacy_public_site_availability", {
+                p_pharmacy_id: result.site.pharmacy_id,
+              });
+              if (data === "offline" || data === "expired_notice") {
+                siteAvailability = data;
+              }
+            }
+          } catch {
+            // Preserve live display if helper RPC is unavailable
+          }
+        }
+        if (active) {
+          setBundle(result);
+          setAvailability(siteAvailability);
+        }
       } catch (err) {
         if (active) {
           setError(err instanceof Error ? err.message : "Failed to load pharmacy website.");
@@ -142,18 +163,28 @@ export function PublicPharmacySitePage({
       metaDescEl.setAttribute("content", resolvedDesc);
     }
 
+    const effectiveSocialImage =
+      pageMeta?.og_image_url || bundle.branding.ogImageUrl || bundle.branding.logoUrl || null;
+    const effectiveOgTitle = pageMeta?.og_title || resolvedTitle;
+    const effectiveOgDescription = pageMeta?.og_description || resolvedDesc;
+
     upsertMeta("name", "robots", resolvedRobots);
-    upsertMeta("property", "og:title", pageMeta?.og_title || resolvedTitle);
-    upsertMeta("property", "og:description", pageMeta?.og_description || resolvedDesc);
+    upsertMeta("property", "og:title", effectiveOgTitle);
+    upsertMeta("property", "og:description", effectiveOgDescription);
     upsertMeta("property", "og:type", "website");
+    upsertMeta("property", "og:locale", "en_IN");
     upsertMeta("property", "og:site_name", bundle.branding.businessName);
     if (resolvedCanonical) {
       upsertMeta("property", "og:url", resolvedCanonical);
     }
-    if (pageMeta?.og_image_url || bundle.branding.logoUrl) {
-      upsertMeta("property", "og:image", pageMeta?.og_image_url || bundle.branding.logoUrl || null);
+    if (effectiveSocialImage) {
+      upsertMeta("property", "og:image", effectiveSocialImage);
+      upsertMeta("property", "og:image:alt", `${bundle.branding.businessName}`);
+      upsertMeta("name", "twitter:image", effectiveSocialImage);
     }
     upsertMeta("name", "twitter:card", bundle.seoConfig?.twitterCardType ?? "summary_large_image");
+    upsertMeta("name", "twitter:title", effectiveOgTitle);
+    upsertMeta("name", "twitter:description", effectiveOgDescription);
 
     let canonicalEl = document.querySelector('link[rel="canonical"]');
     const prevCanonical = canonicalEl?.getAttribute("href") ?? "";
@@ -167,6 +198,7 @@ export function PublicPharmacySitePage({
       canonicalEl.setAttribute("href", resolvedCanonical);
     }
 
+    // Isolate tenant favicon & Apple Touch Icon so PRIOSIS favicon never bleeds onto customer websites
     let faviconEl = document.querySelector('link[rel="icon"]');
     const prevFavicon = faviconEl?.getAttribute("href") ?? "";
     if (bundle.branding.faviconUrl) {
@@ -177,6 +209,12 @@ export function PublicPharmacySitePage({
         createdNodes.push(faviconEl as HTMLElement);
       }
       faviconEl.setAttribute("href", bundle.branding.faviconUrl);
+    }
+
+    const appleTouchEl = document.querySelector('link[rel="apple-touch-icon"]');
+    const prevAppleTouch = appleTouchEl?.getAttribute("href") ?? "";
+    if (appleTouchEl && (bundle.branding.faviconUrl || bundle.branding.logoUrl)) {
+      appleTouchEl.setAttribute("href", bundle.branding.faviconUrl || bundle.branding.logoUrl || "");
     }
 
     const graphs = buildPharmacyStructuredDataGraphs({
@@ -204,6 +242,7 @@ export function PublicPharmacySitePage({
       if (metaDescEl && prevDesc) metaDescEl.setAttribute("content", prevDesc);
       if (canonicalEl && prevCanonical) canonicalEl.setAttribute("href", prevCanonical);
       if (faviconEl && prevFavicon) faviconEl.setAttribute("href", prevFavicon);
+      if (appleTouchEl && prevAppleTouch) appleTouchEl.setAttribute("href", prevAppleTouch);
       for (const node of createdNodes) {
         node.remove();
       }
@@ -220,6 +259,7 @@ export function PublicPharmacySitePage({
 
   if (
     error ||
+    availability === "offline" ||
     (resolution?.classification === "tenant" && resolution.status !== "tenant_active") ||
     !bundle
   ) {
@@ -235,8 +275,14 @@ export function PublicPharmacySitePage({
           </CardHeader>
           <CardContent className="space-y-2 text-center text-sm text-muted-foreground">
             <p>
-              No published active pharmacy website was found for{" "}
-              <code className="font-mono font-medium">{labelHost}</code>.
+              {availability === "offline"
+                ? `This pharmacy website (${labelHost}) is temporarily paused pending membership renewal.`
+                : (
+                  <>
+                    No published active pharmacy website was found for{" "}
+                    <code className="font-mono font-medium">{labelHost}</code>.
+                  </>
+                )}
             </p>
             {error ? <p className="text-xs text-red-700">{error}</p> : null}
           </CardContent>
@@ -246,13 +292,24 @@ export function PublicPharmacySitePage({
   }
 
   return (
-    <PharmacyTemplateRenderer
-      site={bundle.site}
-      branding={bundle.branding}
-      sections={bundle.sections}
-      disclosures={bundle.disclosures}
-      activePage={activePage}
-      basePath={targetSlug ? `/site/${targetSlug}` : ""}
-    />
+    <div>
+      {availability === "expired_notice" && (
+        <div
+          role="status"
+          className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900"
+        >
+          Site Notice: Membership renewal is pending for {bundle.branding.businessName}. Contact the pharmacy directly for latest updates.
+        </div>
+      )}
+      <PharmacyTemplateRenderer
+        site={bundle.site}
+        branding={bundle.branding}
+        sections={bundle.sections}
+        disclosures={bundle.disclosures}
+        legalNotices={bundle.legalNotices ?? []}
+        activePage={activePage}
+        basePath={targetSlug ? `/site/${targetSlug}` : ""}
+      />
+    </div>
   );
 }

@@ -1,4 +1,47 @@
-import type { PlatformSiteConfig } from "./types";
+import type { PlatformContactSettings, PlatformSiteConfig } from "./types";
+
+export const DEFAULT_WHATSAPP_ENQUIRY_TEMPLATE = [
+  "Hello PRIOSIS PHARMA,",
+  "",
+  "I want to purchase a premium membership.",
+  "",
+  "Pharmacy: {{pharmacyName}}",
+  "Account ID: {{accountId}}",
+  "Enquiry ID: {{enquiryId}}",
+  "Selected Membership: {{durationLabel}}",
+  "Discount: {{discountPercent}}%",
+  "Payable Amount: {{payableAmount}}",
+  "",
+  "Please share the payment details.",
+].join("\n");
+
+export const DEFAULT_CONTACT_SETTINGS: PlatformContactSettings = {
+  membership: {
+    whatsappNumber: "",
+    whatsappEnabled: false,
+    whatsappTemplate: DEFAULT_WHATSAPP_ENQUIRY_TEMPLATE,
+    email: "",
+    emailEnabled: false,
+  },
+  support: {
+    whatsappNumber: "",
+    whatsappEnabled: false,
+    email: "",
+    emailEnabled: false,
+    phoneNumber: "",
+    phoneEnabled: false,
+    supportHours: "",
+  },
+  display: {
+    showPublicSupportSection: true,
+    showInHeader: true,
+    showInFooter: true,
+    showFloatingWhatsapp: false,
+    showInPharmacyDashboard: true,
+    showOnAuthPages: true,
+    showOnPricingPages: true,
+  },
+};
 
 export const DEFAULT_PLATFORM_SITE_CONFIG: PlatformSiteConfig = {
   brand: {
@@ -8,12 +51,38 @@ export const DEFAULT_PLATFORM_SITE_CONFIG: PlatformSiteConfig = {
     faviconUrl: null,
     primaryColor: "#0B1F3A",
     secondaryColor: "#0D9488",
+    themeColor: "#0B1F3A",
+    organizationLegalIdentity: null,
+    officialWebsiteUrl: "https://priosispharma.priosis.online/",
+    verifiedSocialLinks: {
+      linkedin: "",
+      x: "",
+      facebook: "",
+      instagram: "",
+      youtube: "",
+    },
   },
   seo: {
     title: "PRIOSIS PHARMA — Multi-Tenant Pharmacy Website Platform",
     description:
       "PRIOSIS PHARMA enterprise multi-tenant pharmacy website, custom domain, and FSDA compliance management platform.",
     ogImageUrl: null,
+    ogImageAlt:
+      "PRIOSIS PHARMA — Multi-Tenant Pharmacy Website, Domain & FSDA Compliance Platform",
+    socialTitle: "PRIOSIS PHARMA — Multi-Tenant Pharmacy Website Platform",
+    socialDescription:
+      "Launch white-label Retail and Hospital pharmacy websites with SSL custom domains, FSDA compliance records, and a 7-day automatic free trial.",
+    googleSiteVerification: "",
+    bingSiteVerification: "",
+    otherVerificationMeta: [],
+    aiDescription:
+      "PRIOSIS PHARMA is an enterprise multi-tenant SaaS platform enabling Retail and Hospital pharmacies in India to operate independently branded public websites, verified custom domains, structured FSDA licence and pharmacist disclosures, hospital PTR/PTC modules where applicable, and SEO workflows under PostgreSQL Row Level Security isolation.",
+    aiDiscovery: {
+      llmsEnabled: true,
+      allowSearchCrawlers: true,
+      allowAiTrainingCrawlers: false,
+      blockedAiCrawlers: ["GPTBot", "Google-Extended", "CCBot", "ClaudeBot", "anthropic-ai"],
+    },
   },
   hero: {
     badge: "PRIOSIS PHARMA • Enterprise Multi-Tenant Pharmacy Infrastructure",
@@ -21,8 +90,8 @@ export const DEFAULT_PLATFORM_SITE_CONFIG: PlatformSiteConfig = {
       "Centralized Pharmacy Website, Domain & FSDA Compliance Platform",
     description:
       "Operate independently branded websites for retail and hospital pharmacies under one secure PostgreSQL-isolated governance layer.",
-    primaryCtaLabel: "Sign In to Console",
-    secondaryCtaLabel: "Pharmacy Owner Portal",
+    primaryCtaLabel: "Start 7-Day Free Trial",
+    secondaryCtaLabel: "Sign In to Console",
   },
   features: [
     {
@@ -76,4 +145,15 @@ export const DEFAULT_PLATFORM_SITE_CONFIG: PlatformSiteConfig = {
       ],
     },
   ],
+  contactSettings: DEFAULT_CONTACT_SETTINGS,
 };
+
+export function createDefaultBrandingSeoReset(
+  current: PlatformSiteConfig
+): PlatformSiteConfig {
+  return {
+    ...current,
+    brand: { ...DEFAULT_PLATFORM_SITE_CONFIG.brand },
+    seo: { ...DEFAULT_PLATFORM_SITE_CONFIG.seo },
+  };
+}

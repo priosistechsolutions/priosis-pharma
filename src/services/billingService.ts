@@ -71,10 +71,21 @@ import {
   type OnboardingStatusResponse,
 } from "@/lib/onboardingIntentResponse";
 import type { OnboardingPlansResponse } from "@/types/onboarding";
-import type { EvaluatedSubscriptionAccess } from "@/lib/billingValidation";
+import type {
+  EvaluatedMembershipEntitlements,
+  EvaluatedSubscriptionAccess,
+} from "@/lib/billingValidation";
+import type {
+  BillingDuration,
+  DurationPlanDefinition,
+  ServerPricingBreakdown,
+} from "@/lib/membershipPricing";
+import type { PharmacyOnboardingDetails } from "@/lib/validation";
 import type {
   BillingInvoice,
   BillingSettings,
+  FeatureEntitlementMatrix,
+  MembershipStatusHistoryEntry,
   PaymentTransaction,
   Pharmacy,
   PharmacyType,
@@ -84,6 +95,25 @@ import type {
   SubscriptionPlan,
   SubscriptionStatus,
 } from "@/types/database";
+
+export interface PharmacyMembershipEnquiryRecord {
+  id: string;
+  enquiry_code: string | null;
+  pharmacy_id: string | null;
+  pharmacy_account_id: string | null;
+  billing_duration: string | null;
+  pricing_snapshot: Record<string, unknown>;
+  quoted_amount_paise: number;
+  currency: string;
+  status: string;
+  whatsapp_opened_at: string | null;
+  payment_transaction_id: string | null;
+  review_notes: string | null;
+  reviewed_at: string | null;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface PaymentGatewayConfigSummary {
   provider: string;
@@ -101,6 +131,8 @@ export interface OwnerBillingBundle {
   currentSubscription: Subscription | null;
   currentPlan: SubscriptionPlan | null;
   access: EvaluatedSubscriptionAccess;
+  entitlements?: EvaluatedMembershipEntitlements;
+  razorpayActive?: boolean;
   usage: {
     domainsUsed: number;
     staffUsed: number;
@@ -110,10 +142,22 @@ export interface OwnerBillingBundle {
   transactions: PaymentTransaction[];
   invoices: BillingInvoice[];
   notifications: SubscriptionEventNotification[];
+  membershipEnquiries?: PharmacyMembershipEnquiryRecord[];
+  statusHistory?: MembershipStatusHistoryEntry[];
+  membershipContacts?: {
+    whatsappEnabled: boolean;
+    whatsappNumber: string;
+    whatsappTemplate: string;
+    emailEnabled: boolean;
+    email: string;
+    displayOnPricingPages: boolean;
+  } | null;
+  pricingCatalog?: Record<BillingDuration, DurationPlanDefinition>;
 }
 
 export interface MasterBillingOverviewBundle {
   gatewayStatus: PaymentGatewayConfigSummary;
+  razorpayActive?: boolean;
   billingSettings: BillingSettings;
   metrics: {
     totalSubscriptions: number;
@@ -126,6 +170,17 @@ export interface MasterBillingOverviewBundle {
     grossCollected: number;
     totalRefunds: number;
     netCollected: number;
+    totalPharmacies?: number;
+    activeFreeTrials?: number;
+    monthlyMembers?: number;
+    sixMonthMembers?: number;
+    yearlyMembers?: number;
+    suspendedAccounts?: number;
+    complimentaryAccounts?: number;
+    pendingEnquiries?: number;
+    verifiedPaymentsCount?: number;
+    upcomingExpirations?: number;
+    trialToPaidConversionPercent?: number;
   };
   planCounts: Array<{
     planId: string;
@@ -141,12 +196,24 @@ export interface MasterBillingOverviewBundle {
     pharmacy_type: PharmacyType;
     organization_id: string | null;
     organization_name: string;
+    owner_name?: string;
     email: string;
+    phone?: string;
+    city?: string;
+    state?: string;
+    slug?: string;
+    website_status?: string;
+    account_status?: string;
+    created_at?: string;
+    trial_consumed_at?: string | null;
   }>;
   plans: SubscriptionPlan[];
   subscriptions: Subscription[];
   transactions: PaymentTransaction[];
   invoices: BillingInvoice[];
+  pharmacyEnquiries?: PharmacyMembershipEnquiryRecord[];
+  statusHistory?: MembershipStatusHistoryEntry[];
+  pricingCatalog?: Record<BillingDuration, DurationPlanDefinition>;
 }
 
 export interface CreatedCheckoutOrderResponse {
@@ -417,6 +484,149 @@ export async function markBillingNotificationsRead(pharmacyId: string): Promise<
   await callBillingApi("POST", {
     action: "mark_notifications_read",
     pharmacyId,
+  });
+}
+
+export async function checkOnboardingSlugAvailability(slug: string): Promise<{
+  available: boolean;
+  slug?: string;
+  reason?: string;
+  message?: string;
+}> {
+  return callBillingApi("GET", { action: "check_slug", slug });
+}
+
+export async function completeTrialOnboarding(
+  pharmacyDetails: PharmacyOnboardingDetails
+): Promise<{
+  created: boolean;
+  alreadyOnboarded?: boolean;
+  pharmacyId: string;
+  pharmacyCode: string;
+  pharmacyName: string;
+  pharmacyType: PharmacyType;
+  slug: string;
+  subscriptionId: string;
+  subscriptionStatus: string;
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  trialDays?: number;
+}> {
+  return callBillingApi("POST", {
+    action: "complete_trial_onboarding",
+    pharmacyDetails,
+  });
+}
+
+export async function createPharmacyMembershipEnquiry(params: {
+  pharmacyId: string;
+  billingDuration: BillingDuration;
+  legalAcknowledgementAccepted?: boolean;
+}): Promise<{
+  created: boolean;
+  reused: boolean;
+  enquiry: {
+    id: string;
+    enquiryCode: string;
+    pharmacyId: string;
+    pharmacyAccountId: string;
+    pharmacyName: string;
+    billingDuration: BillingDuration;
+    status: string;
+    quotedAmountPaise: number;
+    payableAmountInr: number;
+    expiresAt: string;
+    createdAt: string;
+  };
+  pricing: ServerPricingBreakdown;
+  formattedMessage: string;
+  whatsappUrl: string | null;
+  mailtoUrl: string | null;
+  contactAvailable: boolean;
+}> {
+  return callBillingApi("POST", {
+    action: "create_pharmacy_membership_enquiry",
+    ...params,
+  });
+}
+
+export async function updatePharmacyEnquiryStatus(params: {
+  enquiryId: string;
+  status: "pending" | "under_review" | "payment_verified" | "cancelled";
+  reviewNotes?: string;
+}): Promise<{ enquiry: PharmacyMembershipEnquiryRecord }> {
+  return callBillingApi("POST", {
+    action: "update_pharmacy_enquiry_status",
+    ...params,
+  });
+}
+
+export async function verifyManualPayment(params: {
+  pharmacyId: string;
+  billingDuration: BillingDuration;
+  amountReceivedInr: number;
+  paymentMethod: "upi" | "qr" | "bank_transfer" | "cash" | "other";
+  utrReference: string;
+  verifiedAt?: string;
+  enquiryId?: string | null;
+  adminNotes?: string;
+  preserveRemainingTime?: boolean;
+  customExpiresAt?: string | null;
+  overrideReason?: string;
+}): Promise<{
+  outcome: string;
+  pharmacyId: string;
+  subscriptionId: string;
+  transactionId: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  periodStart: string;
+  periodEnd: string;
+}> {
+  return callBillingApi("POST", {
+    action: "verify_manual_payment",
+    ...params,
+  });
+}
+
+export async function manageMembershipLifecycle(params: {
+  pharmacyId: string;
+  operation:
+    | "extend_trial"
+    | "extend_membership"
+    | "adjust_expiry"
+    | "grant_complimentary"
+    | "suspend"
+    | "reactivate";
+  reason: string;
+  days?: number | null;
+  targetExpiresAt?: string | null;
+  billingDuration?: BillingDuration | null;
+}): Promise<{
+  outcome: string;
+  subscriptionId: string;
+  status: string;
+  expiresAt: string;
+  isComplimentary: boolean;
+}> {
+  return callBillingApi("POST", {
+    action: "manage_membership_lifecycle",
+    ...params,
+  });
+}
+
+export async function updateEntitlementPolicy(params: {
+  trial_entitlements: FeatureEntitlementMatrix;
+  premium_entitlements: FeatureEntitlementMatrix;
+  expired_public_site_mode: "keep_live_read_only" | "show_expired_notice" | "take_offline";
+  expired_allow_editing: boolean;
+  manual_upi_id?: string | null;
+  manual_payment_instructions?: string | null;
+  razorpay_active: boolean;
+}): Promise<{ billingSettings: BillingSettings }> {
+  return callBillingApi("POST", {
+    action: "update_entitlement_policy",
+    ...params,
   });
 }
 

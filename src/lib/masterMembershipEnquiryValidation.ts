@@ -36,6 +36,7 @@ export const masterMembershipEnquiryQuerySchema = z.object({
     .trim()
     .max(100)
     .refine(
+      // eslint-disable-next-line no-control-regex
       value => !/[\u0000-\u001f\u007f]/.test(value),
       "Invalid search text."
     )

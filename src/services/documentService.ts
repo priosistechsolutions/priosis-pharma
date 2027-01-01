@@ -15,6 +15,8 @@ export interface UploadComplianceDocInput {
   licenseId?: string | null;
   pharmacistId?: string | null;
   complianceRecordId?: string | null;
+  replacesDocumentId?: string | null;
+  retentionUntil?: string | null;
 }
 
 export async function listPharmacyDocuments(pharmacyId: string): Promise<DocumentRecord[]> {
@@ -106,6 +108,8 @@ export async function uploadComplianceDocument(
       license_id: input.licenseId ?? null,
       pharmacist_id: input.pharmacistId ?? null,
       compliance_record_id: input.complianceRecordId ?? null,
+      replaces_document_id: input.replacesDocumentId ?? null,
+      retention_until: input.retentionUntil ?? null,
       file_name: safeName,
       storage_bucket: "compliance-documents",
       storage_path: storagePath,
@@ -132,6 +136,7 @@ export async function uploadComplianceDocument(
       category: input.category,
       fileName: safeName,
       bucket: "compliance-documents",
+      replacesDocumentId: input.replacesDocumentId ?? null,
     },
   });
 

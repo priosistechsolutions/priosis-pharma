@@ -1,6 +1,25 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import { classifyHostname, normalizeHostname } from "../src/utils/hostname.js";
+import { normalizePlatformSiteConfig } from "../src/modules/platform-settings/configNormalizer.js";
+import { DEFAULT_PLATFORM_SITE_CONFIG } from "../src/modules/platform-settings/defaultConfig.js";
+import {
+  buildPlatformLlmsTxt,
+  resolvePlatformOrigin,
+} from "../src/lib/platformStructuredData.js";
+
+const PLATFORM_PRIVATE_DISALLOW_PATHS = [
+  "/admin",
+  "/portal",
+  "/api/",
+  "/login",
+  "/register",
+  "/onboarding",
+  "/forgot-password",
+  "/reset-password",
+  "/unauthorized",
+  "/site/",
+] as const;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") {
@@ -14,6 +33,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const queryHost = typeof req.query.host === "string" ? req.query.host : "";
   const candidateHost = normalizeHostname(forwardedHost || queryHost);
   const primaryDomain = process.env.VITE_PRIMARY_DOMAIN || "priosis.online";
+  const docMode = typeof req.query.doc === "string" ? req.query.doc : "";
 
   if (!candidateHost) {
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -22,27 +42,87 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const { hostname, classification } = classifyHostname(candidateHost, primaryDomain);
 
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+
+  if (docMode === "llms" || docMode === "llms-full") {
+    if (classification !== "platform") {
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      return res.status(404).send("Not available for custom tenant domains.");
+    }
+
+    let config = DEFAULT_PLATFORM_SITE_CONFIG;
+    if (supabaseUrl && supabaseAnonKey) {
+      try {
+        const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data } = await supabase.rpc("get_public_platform_site_settings");
+        if (data && typeof data === "object") {
+          config = normalizePlatformSiteConfig(data);
+        }
+      } catch {
+        // Fallback safely to public defaults
+      }
+    }
+
+    if (!config.seo.aiDiscovery.llmsEnabled) {
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      return res.status(404).send("llms.txt discovery endpoint is disabled.");
+    }
+
+    const origin = resolvePlatformOrigin(config, `https://${hostname}`);
+    const content = buildPlatformLlmsTxt(config, origin, docMode === "llms-full");
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Cache-Control", "public, s-maxage=3600");
+    return res.status(200).send(content);
+  }
+
   if (classification === "platform") {
-    const robots = [
-      "User-agent: *",
-      "Allow: /",
-      "Disallow: /admin",
-      "Disallow: /portal",
-      "Disallow: /api/",
-      "Disallow: /login",
-      "Disallow: /forgot-password",
-      "Disallow: /reset-password",
-      "Disallow: /unauthorized",
-      `Sitemap: https://${hostname}/sitemap.xml`,
-    ].join("\n");
+    let aiConfig = DEFAULT_PLATFORM_SITE_CONFIG.seo.aiDiscovery;
+    let sitemapHostUrl = `https://${hostname}/sitemap.xml`;
+
+    if (supabaseUrl && supabaseAnonKey) {
+      try {
+        const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const { data } = await supabase.rpc("get_public_platform_site_settings");
+        if (data && typeof data === "object") {
+          const config = normalizePlatformSiteConfig(data);
+          aiConfig = config.seo.aiDiscovery;
+          sitemapHostUrl = `${resolvePlatformOrigin(config, `https://${hostname}`)}/sitemap.xml`;
+        }
+      } catch {
+        // Fallback cleanly
+      }
+    }
+
+    const lines: string[] = [];
+    if (!aiConfig.allowSearchCrawlers) {
+      lines.push("User-agent: *", "Disallow: /");
+    } else {
+      lines.push(
+        "User-agent: *",
+        "Allow: /",
+        ...PLATFORM_PRIVATE_DISALLOW_PATHS.map((p) => `Disallow: ${p}`),
+      );
+    }
+
+    if (!aiConfig.allowAiTrainingCrawlers && aiConfig.blockedAiCrawlers.length > 0) {
+      for (const bot of aiConfig.blockedAiCrawlers) {
+        lines.push("", `User-agent: ${bot}`, "Disallow: /");
+      }
+    }
+
+    lines.push("", `Sitemap: ${sitemapHostUrl}`);
 
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.setHeader("Cache-Control", "public, s-maxage=3600");
-    return res.status(200).send(`${robots}\n`);
+    return res.status(200).send(`${lines.join("\n")}\n`);
   }
-
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !supabaseAnonKey) {
     res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -82,7 +162,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     seo_config?: { sitemapEnabled?: boolean; disallowPaths?: string[] };
   } | undefined)?.seo_config;
 
-  const baseDisallow = ["/portal", "/admin", "/login", "/unauthorized", "/api/"];
+  const baseDisallow = [
+    "/portal",
+    "/admin",
+    "/login",
+    "/register",
+    "/onboarding",
+    "/forgot-password",
+    "/reset-password",
+    "/unauthorized",
+    "/api/",
+    "/site/",
+  ];
   const configuredDisallow = Array.isArray(seoConfig?.disallowPaths)
     ? seoConfig.disallowPaths.filter((p) => typeof p === "string" && p.startsWith("/"))
     : [];
@@ -91,7 +182,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const lines = [
     "User-agent: *",
     "Allow: /",
-    ...allDisallow.map((path) => `Disallow: ${path}`),
+    ...allDisallow.map((p) => `Disallow: ${p}`),
   ];
 
   if (seoConfig?.sitemapEnabled !== false) {

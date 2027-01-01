@@ -16,6 +16,8 @@ import { ForgotPasswordPage } from "@/modules/auth/ForgotPasswordPage";
 import { ResetPasswordPage } from "@/modules/auth/ResetPasswordPage";
 import { PlatformLandingPage } from "@/modules/dashboard/PlatformLandingPage";
 import { PlatformSiteSettingsPage } from "@/modules/platform-settings/PlatformSiteSettingsPage";
+import { PublicLegalPage } from "@/modules/legal/PublicLegalPage";
+import { ContactPage } from "@/modules/legal/ContactPage";
 import { MasterOverviewPage } from "@/modules/dashboard/MasterOverviewPage";
 import { OwnerOverviewPage } from "@/modules/dashboard/OwnerOverviewPage";
 import { PublicPharmacySitePage } from "@/modules/public-site/PublicPharmacySitePage";
@@ -40,6 +42,7 @@ import { OwnerDomainPage } from "@/modules/domains/OwnerDomainPage";
 import { MasterComplianceManagerPage } from "@/modules/compliance/MasterComplianceManagerPage";
 import { MasterPharmacyCompliancePage } from "@/modules/compliance/MasterPharmacyCompliancePage";
 import { MasterDocumentsPage } from "@/modules/compliance/MasterDocumentsPage";
+import { ComplianceCenterPage } from "@/modules/compliance/ComplianceCenterPage";
 import { OwnerLicencesPage } from "@/modules/compliance/OwnerLicencesPage";
 import { OwnerPharmacistsPage } from "@/modules/compliance/OwnerPharmacistsPage";
 import { OwnerCompliancePage } from "@/modules/compliance/OwnerCompliancePage";
@@ -150,6 +153,16 @@ export function AppRoutes() {
     <Routes>
       <Route element={<PublicPlatformLayout />}>
         <Route path="/" element={<PlatformLandingPage />} />
+        <Route path="/privacy-policy" element={<PublicLegalPage policyType="privacy_policy" />} />
+        <Route path="/terms-and-conditions" element={<PublicLegalPage policyType="terms_of_service" />} />
+        <Route path="/refund-policy" element={<PublicLegalPage policyType="refund_policy" />} />
+        <Route path="/subscription-policy" element={<PublicLegalPage policyType="subscription_policy" />} />
+        <Route path="/cookie-policy" element={<PublicLegalPage policyType="cookie_policy" />} />
+        <Route path="/acceptable-use-policy" element={<PublicLegalPage policyType="acceptable_use_policy" />} />
+        <Route path="/disclaimer" element={<PublicLegalPage policyType="disclaimer" />} />
+        <Route path="/data-deletion" element={<PublicLegalPage policyType="data_deletion" />} />
+        <Route path="/about" element={<PublicLegalPage policyType="about_page" />} />
+        <Route path="/contact" element={<ContactPage />} />
       </Route>
 
       {/* Slug-based development preview for PUBLISHED pharmacy websites only */}
@@ -230,6 +243,7 @@ export function AppRoutes() {
         <Route path="google-search-console" element={<OwnerSearchConsoleRouteGuard />} />
         <Route path="google-business-profile" element={<OwnerBusinessProfileRouteGuard />} />
         <Route path="billing" element={<OwnerBillingRouteGuard />} />
+        <Route path="compliance-center" element={<ComplianceCenterPage />} />
         <Route path="licences" element={<OwnerLicencesPage />} />
         <Route path="pharmacists" element={<OwnerPharmacistsPage />} />
         <Route path="compliance" element={<OwnerCompliancePage />} />

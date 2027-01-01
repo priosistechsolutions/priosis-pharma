@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { CheckCircle2, ExternalLink, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { COMPLIANCE_REVIEW_STATUS_META } from "@/lib/regulatoryKnowledge";
 import {
   getPharmacyComplianceBundle,
   reviewComplianceRecord,
@@ -10,20 +11,32 @@ import {
   reviewPharmacist,
   reviewPharmacyLicense,
   reviewStockUpdate,
+  updatePharmacyComplianceGovernance,
   type PharmacyComplianceBundle,
 } from "@/services/complianceService";
 import {
   getSignedComplianceDocumentUrl,
   reviewComplianceDocument,
 } from "@/services/documentService";
-import { evaluateExpiryStatus } from "@/lib/complianceExpiry";
+import { evaluateLicenseRetentionOrExpiry } from "@/lib/complianceExpiry";
+import type { ComplianceReviewStatus } from "@/types/database";
 import { PageHeader } from "@/components/common/StatCard";
 import { DashboardLoadingSkeleton, EmptyState, ErrorState } from "@/components/common/States";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ComplianceDisclaimerBanner } from "@/modules/compliance/ComplianceDisclaimerBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -33,6 +46,11 @@ export function MasterPharmacyCompliancePage() {
   const [bundle, setBundle] = useState<PharmacyComplianceBundle | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reviewStatus, setReviewStatus] = useState<ComplianceReviewStatus>("not_submitted");
+  const [reviewNotes, setReviewNotes] = useState("");
+  const [restrictPublishing, setRestrictPublishing] = useState(false);
+  const [restrictionReason, setRestrictionReason] = useState("");
+  const [isSavingGov, setIsSavingGov] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!pharmacyId) return;
@@ -41,6 +59,10 @@ export function MasterPharmacyCompliancePage() {
     try {
       const data = await getPharmacyComplianceBundle(pharmacyId);
       setBundle(data);
+      setReviewStatus(data.pharmacy.compliance_review_status ?? "not_submitted");
+      setReviewNotes(data.pharmacy.compliance_review_notes ?? "");
+      setRestrictPublishing(Boolean(data.pharmacy.compliance_publishing_restricted));
+      setRestrictionReason(data.pharmacy.compliance_restriction_reason ?? "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load compliance details.");
     } finally {
@@ -86,6 +108,109 @@ export function MasterPharmacyCompliancePage() {
 
       <ComplianceDisclaimerBanner />
 
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>Internal Platform Compliance Review &amp; Publishing Hold</CardTitle>
+              <CardDescription>
+                Records PRIOSIS internal completeness review only. Does not constitute
+                government / UP FSDA verification and never blocks trial onboarding or private
+                drafts.
+              </CardDescription>
+            </div>
+            <Badge variant={COMPLIANCE_REVIEW_STATUS_META[reviewStatus].tone === "danger" ? "destructive" : COMPLIANCE_REVIEW_STATUS_META[reviewStatus].tone === "amber" ? "warning" : COMPLIANCE_REVIEW_STATUS_META[reviewStatus].tone === "teal" ? "teal" : "secondary"}>
+              {COMPLIANCE_REVIEW_STATUS_META[reviewStatus].label}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Internal Review Status</Label>
+              <Select
+                value={reviewStatus}
+                onValueChange={(v) => setReviewStatus(v as ComplianceReviewStatus)}
+              >
+                <SelectTrigger aria-label="Select pharmacy review status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(COMPLIANCE_REVIEW_STATUS_META) as ComplianceReviewStatus[]).map(
+                    (key) => (
+                      <SelectItem key={key} value={key}>
+                        {COMPLIANCE_REVIEW_STATUS_META[key].label}
+                      </SelectItem>
+                    )
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border p-3">
+              <div>
+                <p className="text-sm font-medium">Restrict Live Website Publishing</p>
+                <p className="text-xs text-muted-foreground">
+                  Optional hold until compliance discrepancies are resolved.
+                </p>
+              </div>
+              <Switch
+                aria-label="Restrict website publishing for compliance"
+                checked={restrictPublishing}
+                onCheckedChange={setRestrictPublishing}
+              />
+            </div>
+          </div>
+
+          {restrictPublishing ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="gov-restrict-reason">Public Publishing Hold Reason</Label>
+              <Input
+                id="gov-restrict-reason"
+                value={restrictionReason}
+                onChange={(e) => setRestrictionReason(e.target.value)}
+                placeholder="Explain required licence/document correction..."
+              />
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="gov-review-notes">Internal Reviewer Notes (Audit Logged)</Label>
+            <Input
+              id="gov-review-notes"
+              value={reviewNotes}
+              onChange={(e) => setReviewNotes(e.target.value)}
+              placeholder="e.g., Form 20 & Rule 63 retention chalan inspected cleanly."
+            />
+          </div>
+
+          <Button
+            type="button"
+            variant="teal"
+            disabled={isSavingGov}
+            onClick={async () => {
+              setIsSavingGov(true);
+              try {
+                await updatePharmacyComplianceGovernance(pharmacy.id, userId, {
+                  compliance_review_status: reviewStatus,
+                  compliance_review_notes: reviewNotes,
+                  compliance_publishing_restricted: restrictPublishing,
+                  compliance_restriction_reason: restrictionReason,
+                });
+                toast.success("Pharmacy internal compliance review saved.");
+                await loadData();
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to save governance decision.");
+              } finally {
+                setIsSavingGov(false);
+              }
+            }}
+          >
+            {isSavingGov ? "Saving Review Decision..." : "Save Internal Review Decision"}
+          </Button>
+        </CardContent>
+      </Card>
+
       <Tabs defaultValue="licences">
         <TabsList className="flex-wrap">
           <TabsTrigger value="licences">Licences ({licenses.length})</TabsTrigger>
@@ -117,7 +242,7 @@ export function MasterPharmacyCompliancePage() {
                   </TableHeader>
                   <TableBody>
                     {licenses.map((lic) => {
-                      const ev = evaluateExpiryStatus(lic.valid_until, lic.license_status);
+                      const ev = evaluateLicenseRetentionOrExpiry(lic);
                       return (
                         <TableRow key={lic.id}>
                           <TableCell>

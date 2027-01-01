@@ -28,6 +28,7 @@ import {
 import type { BillingInvoice, SubscriptionPlan } from "@/types/database";
 import { formatDateTime } from "@/utils/formatting";
 import { InvoiceModal } from "@/modules/billing/InvoiceModal";
+import { WhatsAppUpgradeSection } from "@/modules/billing/WhatsAppUpgradeSection";
 import { PageHeader, StatCard } from "@/components/common/StatCard";
 import { DashboardLoadingSkeleton, EmptyState, ErrorState } from "@/components/common/States";
 import { ConfirmDialog, StatusBadge } from "@/components/common/StatusBadge";
@@ -436,7 +437,16 @@ export function OwnerBillingPage() {
         </Card>
       )}
 
-      {/* Available Plans Selector */}
+      {/* Primary Authoritative Flow: WhatsApp Membership Enquiry & Manual UPI/QR */}
+      <WhatsAppUpgradeSection
+        pharmacy={bundle.pharmacy}
+        billingSettings={bundle.billingSettings}
+        enquiries={bundle.membershipEnquiries ?? []}
+        canManage={canManage}
+        onEnquiryCreated={loadBilling}
+      />
+
+      {/* Available Plans Selector (Optional Online Gateway if Enabled) */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -445,7 +455,9 @@ export function OwnerBillingPage() {
                 Available Plans ({bundle.pharmacy.pharmacy_type} pharmacy)
               </CardTitle>
               <CardDescription>
-                Pricing fetched from database plans. Configured tax ({bundle.billingSettings.tax_enabled ? `${bundle.billingSettings.tax_rate_percent}% ${bundle.billingSettings.tax_label}` : "not enabled"}) applies cleanly at checkout.
+                {bundle.razorpayActive
+                  ? "Optional online Razorpay checkout enabled by platform settings."
+                  : "Online payment gateway checkout is inactive under the manual UPI/QR workflow. Use Continue to WhatsApp above to renew or upgrade."}
               </CardDescription>
             </div>
             <div className="inline-flex rounded-md border border-slate-200 p-1 text-xs">

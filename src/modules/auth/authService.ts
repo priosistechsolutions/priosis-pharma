@@ -9,7 +9,16 @@ import type { Profile } from "@/types/database";
 const AUTH_MAX_ATTEMPTS = 8;
 const AUTH_WINDOW_MS = 60_000;
 
-export async function signUpWithEmailPassword(fullName: string, email: string, password: string, confirmPassword: string): Promise<{
+export async function signUpWithEmailPassword(
+  fullName: string,
+  email: string,
+  password: string,
+  confirmPassword: string,
+  consentOptions?: {
+    legalConsentAccepted?: boolean;
+    marketingOptIn?: boolean;
+  }
+): Promise<{
   userId: string;
   email: string;
   needsEmailConfirmation: boolean;
@@ -34,7 +43,15 @@ export async function signUpWithEmailPassword(fullName: string, email: string, p
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
-      data: { full_name: parsed.data.fullName },
+      data: {
+        full_name: parsed.data.fullName,
+        ...(consentOptions?.legalConsentAccepted
+          ? {
+              legal_terms_privacy_accepted_at: new Date().toISOString(),
+              marketing_opt_in: Boolean(consentOptions.marketingOptIn),
+            }
+          : {}),
+      },
       emailRedirectTo: `${window.location.origin}/onboarding`,
     },
   });

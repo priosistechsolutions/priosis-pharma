@@ -6,11 +6,17 @@ import { OnboardingPaymentWorkspace } from "./OnboardingPaymentWorkspace";
 import {
   resolveOnboardingPaymentRuntime,
 } from "@/services/onboardingPaymentRuntime";
-import { Link, Navigate } from "react-router-dom";
-import { Building2 } from "lucide-react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Building2, CheckCircle2, Sparkles } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { canEnterOnboarding, getDefaultDashboardPath } from "@/lib/rbac";
+import {
+  PREMIUM_DURATION_CATALOG,
+  TRIAL_INCLUDED_BENEFITS,
+  formatInrExact,
+} from "@/lib/membershipPricing";
 import { DashboardLoadingSkeleton } from "@/components/common/States";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -22,10 +28,13 @@ import {
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  completeTrialOnboarding,
   createOnboardingIntent,
   expireOnboardingDraft,
   getOnboardingStatus,
 } from "@/services/billingService";
+import { fetchMyPrivacyState, recordLegalConsent } from "@/services/legalService";
+import { isSupabaseConfigured } from "@/lib/env";
 import type {
   OnboardingIntentResponse,
   CustomerMembershipTracking as TrackingData,
@@ -67,6 +76,9 @@ function OnboardingWorkspace({
   accountEmail,
   ownerName,
 }: OnboardingWorkspaceProps) {
+  const { refreshAuth } = useAuth();
+  const navigate = useNavigate();
+
   const [details, setDetails] =
     useState<PharmacyOnboardingDetails | undefined>(undefined);
 
@@ -76,6 +88,12 @@ function OnboardingWorkspace({
     useState<OnboardingMembershipSelection | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isActivatingTrial, setIsActivatingTrial] = useState(false);
+  const [trialError, setTrialError] = useState<string | null>(null);
+  const [acceptedOnboardingLegal, setAcceptedOnboardingLegal] = useState(false);
+  const [onboardingMarketingOptIn, setOnboardingMarketingOptIn] = useState(false);
+  const [legalAlreadyRecorded, setLegalAlreadyRecorded] = useState(false);
+  const [showLegacyRequest, setShowLegacyRequest] = useState(true);
   const [submissionError, setSubmissionError] =
     useState<string | null>(null);
 
@@ -87,6 +105,18 @@ function OnboardingWorkspace({
 
   useEffect(() => {
     mountedRef.current = true;
+    if (isSupabaseConfigured) {
+      fetchMyPrivacyState()
+        .then((state) => {
+          if (mountedRef.current && state.hasCurrentTermsAndPrivacyConsent && !state.requiresReacceptance) {
+            setLegalAlreadyRecorded(true);
+            setAcceptedOnboardingLegal(true);
+          }
+        })
+        .catch(() => {
+          // Keep explicit unchecked consent checkbox visible
+        });
+    }
 
     return () => {
       mountedRef.current = false;
@@ -116,8 +146,48 @@ function OnboardingWorkspace({
 
   const selectionLocked =
     isSubmitting ||
+    isActivatingTrial ||
     intentResponse !== null ||
     submissionError !== null;
+
+  async function handleActivateFreeTrial() {
+    if (!details || isActivatingTrial || isSubmitting) return;
+    if (!acceptedOnboardingLegal) {
+      setTrialError(
+        "Please accept the Terms & Conditions and Privacy Policy before activating your 7-day free trial."
+      );
+      return;
+    }
+    setIsActivatingTrial(true);
+    setTrialError(null);
+
+    try {
+      if (!legalAlreadyRecorded) {
+        await recordLegalConsent({
+          consentKind: "oauth_onboarding_terms_privacy",
+          sourceFlow: "pharmacy_onboarding_trial",
+          marketingOptIn: onboardingMarketingOptIn,
+        }).catch(() => null);
+      }
+      await completeTrialOnboarding(details);
+      await refreshAuth();
+      if (mountedRef.current) {
+        navigate("/portal", { replace: true });
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setTrialError(
+          err instanceof Error
+            ? err.message
+            : "Could not activate free trial. Check details and try again."
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsActivatingTrial(false);
+      }
+    }
+  }
 
   async function handleCreateIntent() {
     if (
@@ -199,8 +269,8 @@ function OnboardingWorkspace({
         </div>
 
         <nav aria-label="Onboarding progress">
-          <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {["Account", "Pharmacy Details", "Membership", "Payment"].map(
+          <ol className="grid grid-cols-3 gap-2">
+            {["Account Verified", "Pharmacy Details", "7-Day Free Trial"].map(
               (label, index) => {
                 const current = step === "details" ? 1 : 2;
                 const active = index === current;
@@ -234,173 +304,328 @@ function OnboardingWorkspace({
             initialDetails={details}
             onContinue={(validatedDetails) => {
               setMembershipSelection(null);
+              setTrialError(null);
               setDetails(validatedDetails);
               setStep("plans");
             }}
           />
         ) : (
           <div className="space-y-5">
-            <div>
-              <h2 className="text-lg font-semibold text-navy-900">
-                Select your membership plan
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Choose a compatible plan for your pharmacy.
-              </p>
-            </div>
-
-            <div className="space-y-2 rounded-lg border border-border p-4">
-              <p className="font-semibold">{details?.pharmacy_name}</p>
-              <p className="text-sm capitalize text-muted-foreground">
-                {details?.pharmacy_type} Pharmacy
-              </p>
-              <p className="text-sm text-muted-foreground">
-                Preferred slug: {details?.slug}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Details validated locally. Availability is not yet verified.
-              </p>
-            </div>
-
-            {details && (
-              <OnboardingMembershipPlans
-                key={details.pharmacy_type}
-                accountId={accountId}
-                pharmacyType={details.pharmacy_type}
-                disabled={selectionLocked}
-                onSelectionChange={handleMembershipSelection}
-              />
-            )}
-
-            {submissionError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-              >
-                {submissionError}
-              </div>
-            )}
-
-            {intentResponse && (
-              <div
-                role="status"
-                className="space-y-2 rounded-lg border border-teal-200 bg-teal-50 p-4"
-              >
-                <p className="font-semibold text-teal-800">
-                  {intentResponse.created
-                    ? "Onboarding request created."
-                    : "Existing onboarding request recovered."}
-                </p>
-
-                <p className="break-all text-xs text-muted-foreground">
-                  Request ID: {intentResponse.intent.id}
-                </p>
-
-                <div className="space-y-2 border-t border-teal-200 pt-3">
-                  <p className="text-sm font-medium text-navy-900">
-                    Status: {ONBOARDING_STATUS_LABELS[intentResponse.intent.status]}
+            <div className="rounded-xl border-2 border-teal-500/40 bg-gradient-to-br from-teal-50/70 to-background p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <Badge className="mb-2 bg-teal-600 text-white">
+                    <Sparkles className="mr-1 h-3 w-3" />
+                    No Payment or Admin Approval Required
+                  </Badge>
+                  <h2 className="text-lg font-semibold text-navy-900">
+                    Start Your Automatic 7-Day Free Trial
+                  </h2>
+                  <p className="mt-1 font-semibold text-foreground">
+                    {details?.pharmacy_name}
                   </p>
-
-                  <p className="text-sm text-muted-foreground">
-                    Reservation expiry:{" "}
-                    {formatIntentExpiry(intentResponse.intent.expiresAt)}
-                    {" "}IST
+                  <p className="text-sm capitalize text-muted-foreground">
+                    {details?.pharmacy_type} Pharmacy
                   </p>
-
-
-
-                  {intentResponse.intent.status !== "draft" && (
-                    <p className="text-sm text-muted-foreground">
-                      Your existing request requires server-side
-                      status verification before continuing.
-                    </p>
-                  )}
-
-                  <p className="text-sm text-muted-foreground">
-                    Payment is not enabled in this onboarding screen.
-                    Request creation alone does not activate a pharmacy.
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Create your workspace at{" "}
+                    <span className="font-mono">/site/{details?.slug}</span>{" "}
+                    and unlock your 7-day trial immediately.
                   </p>
                 </div>
               </div>
-            )}
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={selectionLocked}
-                onClick={() => {
-                  setMembershipSelection(null);
-                  setSubmissionError(null);
-                  setStep("details");
-                }}
-              >
-                Edit Pharmacy Details
-              </Button>
+              <ul className="grid gap-2 text-xs text-slate-700 sm:grid-cols-2">
+                {TRIAL_INCLUDED_BENEFITS.map((benefit) => (
+                  <li key={benefit} className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-600" />
+                    <span>{benefit}</span>
+                  </li>
+                ))}
+              </ul>
 
-              <Button
-                type="button"
-                disabled={
-                  !details ||
-                  !membershipSelection ||
-                  isSubmitting ||
-                  intentResponse !== null
-                }
-                aria-busy={isSubmitting}
-                onClick={handleCreateIntent}
-              >
-                {isSubmitting
-                  ? "Creating Request..."
-                  : intentResponse
-                    ? "Request Saved"
-                    : submissionError
-                      ? "Retry Onboarding Request"
-                      : "Create Onboarding Request"}
-              </Button>
+              {trialError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+                >
+                  {trialError}
+                </div>
+              )}
+
+              {!legalAlreadyRecorded && !intentResponse && (
+                <div className="space-y-2 rounded-lg border bg-card/90 p-3.5 text-xs">
+                  <label htmlFor="onboarding-legal-consent" className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      id="onboarding-legal-consent"
+                      type="checkbox"
+                      checked={acceptedOnboardingLegal}
+                      onChange={(e) => setAcceptedOnboardingLegal(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-border accent-teal-600"
+                    />
+                    <span className="leading-relaxed text-muted-foreground">
+                      I accept the PRIOSIS PHARMA{" "}
+                      <Link
+                        to="/terms-and-conditions"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-teal-600 hover:underline"
+                      >
+                        Terms &amp; Conditions
+                      </Link>
+                      ,{" "}
+                      <Link
+                        to="/privacy-policy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-teal-600 hover:underline"
+                      >
+                        Privacy Policy
+                      </Link>
+                      , and{" "}
+                      <Link
+                        to="/subscription-policy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-teal-600 hover:underline"
+                      >
+                        Subscription &amp; Trial Policy
+                      </Link>
+                      . (Required for account and Google OAuth onboarding)
+                    </span>
+                  </label>
+                  <label htmlFor="onboarding-marketing-consent" className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      id="onboarding-marketing-consent"
+                      type="checkbox"
+                      checked={onboardingMarketingOptIn}
+                      onChange={(e) => setOnboardingMarketingOptIn(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-border accent-teal-600"
+                    />
+                    <span className="leading-relaxed text-muted-foreground">
+                      Optional: Receive product feature announcements and regulatory compliance reminders.
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={selectionLocked}
+                  onClick={() => {
+                    setMembershipSelection(null);
+                    setSubmissionError(null);
+                    setTrialError(null);
+                    setStep("details");
+                  }}
+                >
+                  Edit Pharmacy Details
+                </Button>
+
+                <Button
+                  type="button"
+                  size="lg"
+                  disabled={!details || isActivatingTrial || isSubmitting}
+                  aria-busy={isActivatingTrial}
+                  onClick={() => void handleActivateFreeTrial()}
+                  className="bg-teal-600 hover:bg-teal-700 text-white"
+                >
+                  {isActivatingTrial
+                    ? "Creating Workspace & Starting Trial..."
+                    : "Activate 7-Day Free Trial & Launch Workspace"}
+                </Button>
+              </div>
             </div>
 
-            <div className="w-full min-w-0 space-y-4">
-              {intentResponse &&
-                intentResponse.intent.status !== "draft" && (
-                  <OnboardingPaymentRecovery
+            <div className="rounded-xl border border-border p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-navy-900">
+                    PRIOSIS Premium Membership Durations (Upgrade Anytime After Onboarding)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Unlock custom domains, all premium templates, SEO audit, Google Search Console & Business Profile via WhatsApp enquiry & verified manual UPI/QR payment.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {(Object.values(PREMIUM_DURATION_CATALOG)).map((tier) => (
+                  <div
+                    key={tier.duration}
+                    className="rounded-lg border bg-card p-3 space-y-1"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold">{tier.label}</span>
+                      {tier.badgeText && (
+                        <Badge variant="secondary" className="text-[10px]">
+                          {tier.badgeText}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-base font-bold text-teal-700">
+                      {formatInrExact(tier.netAmountPaise / 100)}
+                    </p>
+                    {tier.discountPercent > 0 && (
+                      <p className="text-[11px] text-muted-foreground line-through">
+                        {formatInrExact(tier.baseAmountPaise / 100)}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="border-t pt-3">
+              <button
+                type="button"
+                onClick={() => setShowLegacyRequest((v) => !v)}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground underline"
+              >
+                {showLegacyRequest
+                  ? "Hide advance membership request options"
+                  : "Have an advance billing voucher or pre-onboarding request? Open options"}
+              </button>
+            </div>
+
+            {showLegacyRequest && (
+              <div className="space-y-4 rounded-xl border border-dashed p-4">
+                <div>
+                  <h2 className="text-base font-semibold text-navy-900">
+                    Select your membership plan
+                  </h2>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Prepare a pre-onboarding request reservation if required by enterprise rollout.
+                  </p>
+                </div>
+
+                {details && (
+                  <OnboardingMembershipPlans
+                    key={details.pharmacy_type}
                     accountId={accountId}
-                    intentId={intentResponse.intent.id}
-                    reconciliationTransport={
-                      resolveOnboardingPaymentRuntime(
-                        import.meta.env.VITE_ONBOARDING_PAYMENT_TEST_ENABLED,
-                        import.meta.env.DEV
-                      ).reconciliationTransport
-                    }
+                    pharmacyType={details.pharmacy_type}
+                    disabled={selectionLocked}
+                    onSelectionChange={handleMembershipSelection}
                   />
                 )}
 
-              {intentResponse?.intent.status === "draft" ? (
-                <OnboardingPaymentWorkspace
-              {...resolveOnboardingPaymentRuntime(
-                import.meta.env.VITE_ONBOARDING_PAYMENT_TEST_ENABLED,
-                import.meta.env.DEV
-              )}
-                  accountId={accountId}
-                  intentId={intentResponse.intent.id}
-              pharmacyName={intentResponse.intent.pharmacyName}
-                  planId={intentResponse.intent.planId}
-                  billingCycle={intentResponse.intent.billingCycle}
-                  expiresAt={intentResponse.intent.expiresAt}
-                />
-              ) : (
-                <Button
-                  type="button"
-                  disabled
-                  title={
-                    membershipSelection
-                      ? "Payment integration is not yet enabled."
-                      : "Select a membership plan first."
-                  }
-                >
-                  Continue to Payment
-                </Button>
-              )}
-            </div>
+                {submissionError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+                  >
+                    {submissionError}
+                  </div>
+                )}
+
+                {intentResponse && (
+                  <div
+                    role="status"
+                    className="space-y-2 rounded-lg border border-teal-200 bg-teal-50 p-4"
+                  >
+                    <p className="font-semibold text-teal-800">
+                      {intentResponse.created
+                        ? "Onboarding request created."
+                        : "Existing onboarding request recovered."}
+                    </p>
+
+                    <p className="break-all text-xs text-muted-foreground">
+                      Request ID: {intentResponse.intent.id}
+                    </p>
+
+                    <div className="space-y-2 border-t border-teal-200 pt-3">
+                      <p className="text-sm font-medium text-navy-900">
+                        Status: {ONBOARDING_STATUS_LABELS[intentResponse.intent.status]}
+                      </p>
+
+                      <p className="text-sm text-muted-foreground">
+                        Reservation expiry:{" "}
+                        {formatIntentExpiry(intentResponse.intent.expiresAt)}
+                        {" "}IST
+                      </p>
+
+                      {intentResponse.intent.status !== "draft" && (
+                        <p className="text-sm text-muted-foreground">
+                          Your existing request requires server-side
+                          status verification before continuing.
+                        </p>
+                      )}
+
+                      <p className="text-sm text-muted-foreground">
+                        Payment is not enabled in this onboarding screen.
+                        Request creation alone does not activate a pharmacy.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
+                  <Button
+                    type="button"
+                    disabled={
+                      !details ||
+                      !membershipSelection ||
+                      isSubmitting ||
+                      intentResponse !== null
+                    }
+                    aria-busy={isSubmitting}
+                    onClick={handleCreateIntent}
+                  >
+                    {isSubmitting
+                      ? "Creating Request..."
+                      : intentResponse
+                        ? "Request Saved"
+                        : submissionError
+                          ? "Retry Onboarding Request"
+                          : "Create Onboarding Request"}
+                  </Button>
+                </div>
+
+                <div className="w-full min-w-0 space-y-4">
+                  {intentResponse &&
+                    intentResponse.intent.status !== "draft" && (
+                      <OnboardingPaymentRecovery
+                        accountId={accountId}
+                        intentId={intentResponse.intent.id}
+                        reconciliationTransport={
+                          resolveOnboardingPaymentRuntime(
+                            import.meta.env.VITE_ONBOARDING_PAYMENT_TEST_ENABLED,
+                            import.meta.env.DEV
+                          ).reconciliationTransport
+                        }
+                      />
+                    )}
+
+                  {intentResponse?.intent.status === "draft" ? (
+                    <OnboardingPaymentWorkspace
+                      {...resolveOnboardingPaymentRuntime(
+                        import.meta.env.VITE_ONBOARDING_PAYMENT_TEST_ENABLED,
+                        import.meta.env.DEV
+                      )}
+                      accountId={accountId}
+                      intentId={intentResponse.intent.id}
+                      pharmacyName={intentResponse.intent.pharmacyName}
+                      planId={intentResponse.intent.planId}
+                      billingCycle={intentResponse.intent.billingCycle}
+                      expiresAt={intentResponse.intent.expiresAt}
+                    />
+                  ) : (
+                    <Button
+                      type="button"
+                      disabled
+                      title={
+                        membershipSelection
+                          ? "Payment integration is not yet enabled."
+                          : "Select a membership plan first."
+                      }
+                    >
+                      Continue to Payment
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

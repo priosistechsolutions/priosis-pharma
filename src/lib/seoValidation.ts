@@ -247,16 +247,28 @@ export function buildPharmacyStructuredDataGraphs(params: {
     : params.canonicalUrl;
 
   if (params.includePharmacySchema !== false) {
+    const sameAs = Object.values(params.branding.socialLinks ?? {}).filter(
+      (url): url is string => typeof url === "string" && isValidHttpOrHttpsUrl(url)
+    );
+    const ogOrLogo =
+      params.branding.ogImageUrl && isValidHttpOrHttpsUrl(params.branding.ogImageUrl)
+        ? params.branding.ogImageUrl
+        : params.branding.logoUrl && isValidHttpOrHttpsUrl(params.branding.logoUrl)
+          ? params.branding.logoUrl
+          : null;
+
     const businessNode: Record<string, unknown> = {
       "@context": "https://schema.org",
       "@type": params.schemaType ?? "Pharmacy",
       name: params.branding.businessName || params.site.pharmacy_name,
       ...(baseUrl ? { url: baseUrl } : {}),
-      ...(params.branding.logoUrl && isValidHttpOrHttpsUrl(params.branding.logoUrl)
-        ? { image: params.branding.logoUrl }
-        : {}),
+      ...(ogOrLogo ? { image: ogOrLogo } : {}),
       ...(params.site.public_phone ? { telephone: params.site.public_phone } : {}),
       ...(params.site.public_email ? { email: params.site.public_email } : {}),
+      ...(params.branding.openingHours?.trim()
+        ? { openingHours: params.branding.openingHours.trim() }
+        : {}),
+      ...(sameAs.length > 0 ? { sameAs } : {}),
       address: {
         "@type": "PostalAddress",
         streetAddress: [params.site.address_line1, params.site.address_line2]

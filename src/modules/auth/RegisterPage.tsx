@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { UserPlus, MailCheck } from "lucide-react";
 import { signUpWithEmailPassword, signInWithGoogle } from "@/modules/auth/authService";
+import { recordLegalConsent } from "@/services/legalService";
 import { useAuth } from "@/hooks/useAuth";
 import { getPostLoginPath } from "@/lib/rbac";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,8 @@ export function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [acceptedTermsAndPrivacy, setAcceptedTermsAndPrivacy] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
   const [verificationPending, setVerificationPending] = useState(false);
@@ -80,6 +83,13 @@ export function RegisterPage() {
       return;
     }
 
+    if (!acceptedTermsAndPrivacy) {
+      setErrorMessage(
+        "Please review and accept the Terms & Conditions and Privacy Policy before creating an account."
+      );
+      return;
+    }
+
     setErrorMessage(null);
     setIsSubmitting(true);
 
@@ -88,11 +98,25 @@ export function RegisterPage() {
         fullName,
         email,
         password,
-        confirmPassword
+        confirmPassword,
+        {
+          legalConsentAccepted: acceptedTermsAndPrivacy,
+          marketingOptIn,
+        }
       );
 
       setPassword("");
       setConfirmPassword("");
+
+      if (!result.needsEmailConfirmation) {
+        await recordLegalConsent({
+          consentKind: "signup_terms_privacy",
+          sourceFlow: "email_registration",
+          marketingOptIn,
+        }).catch(() => {
+          // Recorded during onboarding if session is deferred pending email confirmation
+        });
+      }
 
       if (result.needsEmailConfirmation) {
         setVerificationPending(true);
@@ -222,6 +246,52 @@ export function RegisterPage() {
             />
           </div>
 
+          <div className="space-y-2.5 rounded-lg border bg-muted/20 p-3 text-xs">
+            <label htmlFor="register-legal-consent" className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                id="register-legal-consent"
+                type="checkbox"
+                checked={acceptedTermsAndPrivacy}
+                onChange={(e) => setAcceptedTermsAndPrivacy(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-teal-600"
+              />
+              <span className="leading-relaxed text-muted-foreground">
+                I have read and accept the{" "}
+                <Link
+                  to="/terms-and-conditions"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-teal-600 hover:underline"
+                >
+                  Terms &amp; Conditions
+                </Link>{" "}
+                and{" "}
+                <Link
+                  to="/privacy-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-teal-600 hover:underline"
+                >
+                  Privacy Policy
+                </Link>
+                . (Required)
+              </span>
+            </label>
+
+            <label htmlFor="register-marketing-consent" className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                id="register-marketing-consent"
+                type="checkbox"
+                checked={marketingOptIn}
+                onChange={(e) => setMarketingOptIn(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-teal-600"
+              />
+              <span className="leading-relaxed text-muted-foreground">
+                Send me optional PRIOSIS PHARMA product release notes and compliance update alerts. (Optional)
+              </span>
+            </label>
+          </div>
+
           <Button
             type="submit"
             className="w-full"
@@ -264,6 +334,18 @@ export function RegisterPage() {
             ? "Connecting to Google..."
             : "Continue with Google"}
         </Button>
+
+        <p className="mt-2.5 text-center text-[11px] text-muted-foreground">
+          Google sign-in users confirm our{" "}
+          <Link to="/terms-and-conditions" className="text-teal-600 hover:underline">
+            Terms &amp; Conditions
+          </Link>{" "}
+          and{" "}
+          <Link to="/privacy-policy" className="text-teal-600 hover:underline">
+            Privacy Policy
+          </Link>{" "}
+          during workspace setup.
+        </p>
 
         <div className="mt-6 border-t border-border pt-4 text-center text-sm text-muted-foreground">
           Already have an account?{" "}

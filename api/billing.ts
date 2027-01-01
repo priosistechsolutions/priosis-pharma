@@ -1,4 +1,21 @@
 import {
+  handleCheckOnboardingSlug,
+  handleCompleteTrialOnboarding,
+} from "./_lib/trialOnboarding.js";
+import {
+  handleAdminEnquiryLifecycle,
+  handleCreatePharmacyMembershipEnquiry,
+  loadPublishedPlatformMembershipContacts,
+} from "./_lib/whatsappEnquiries.js";
+import {
+  handleManagePharmacyMembership,
+  handleUpdateEntitlementPolicy,
+  handleVerifyManualPayment,
+} from "./_lib/manualMembership.js";
+import {
+  PREMIUM_DURATION_CATALOG,
+} from "../src/lib/membershipPricing.js";
+import {
   membershipReviewRequestSchema,
   membershipReviewResponseSchema,
 } from "../src/lib/membershipEnquiryReviewValidation.js";
@@ -85,6 +102,7 @@ import {
   billingSettingsSchema,
   calculateBillingBreakdown,
   checkoutOrderRequestSchema,
+  evaluateMembershipEntitlements,
   evaluateSubscriptionAccess,
   isPlanCompatibleWithPharmacyType,
   refundTransactionRequestSchema,
@@ -122,6 +140,18 @@ async function writeBillingAuditLog(
     resource_id: params.resourceId ?? params.pharmacyId,
     metadata: params.metadata ?? {},
   });
+}
+
+async function safeSupplementaryQuery<T>(fn: () => Promise<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+  try {
+    const result = await fn();
+    if (result && !result.error && Array.isArray(result.data)) {
+      return result.data;
+    }
+    return [];
+  } catch {
+    return [];
+  }
 }
 
 export type OnboardingCheckoutDependencies = {
@@ -163,6 +193,68 @@ export function createBillingHandler(
     return res.status(actorOrErr.status).json({ error: actorOrErr.message });
   }
   const actor = actorOrErr;
+
+  // Authoritative Self-Service Trial Onboarding & Slug Availability
+  if (req.method === "GET" && req.query.action === "check_slug") {
+    const rawSlug = typeof req.query.slug === "string" ? req.query.slug : "";
+    const out = await handleCheckOnboardingSlug(admin, actor, rawSlug);
+    return res.status(out.status).json(out.body);
+  }
+
+  if (
+    req.method === "POST" &&
+    (req.body?.action === "complete_trial_onboarding" ||
+      req.query.action === "complete_trial_onboarding")
+  ) {
+    const out = await handleCompleteTrialOnboarding(admin, actor, req.body);
+    if (out.retryAfterSeconds) {
+      res.setHeader("Retry-After", String(out.retryAfterSeconds));
+    }
+    return res.status(out.status).json(out.body);
+  }
+
+  if (
+    req.method === "POST" &&
+    req.body?.action === "create_pharmacy_membership_enquiry"
+  ) {
+    const out = await handleCreatePharmacyMembershipEnquiry(admin, actor, req.body);
+    if (out.retryAfterSeconds) {
+      res.setHeader("Retry-After", String(out.retryAfterSeconds));
+    }
+    return res.status(out.status).json(out.body);
+  }
+
+  if (
+    req.method === "POST" &&
+    req.body?.action === "update_pharmacy_enquiry_status"
+  ) {
+    const out = await handleAdminEnquiryLifecycle(admin, actor, req.body);
+    return res.status(out.status).json(out.body);
+  }
+
+  if (
+    req.method === "POST" &&
+    req.body?.action === "verify_manual_payment"
+  ) {
+    const out = await handleVerifyManualPayment(admin, actor, req.body);
+    return res.status(out.status).json(out.body);
+  }
+
+  if (
+    req.method === "POST" &&
+    req.body?.action === "manage_membership_lifecycle"
+  ) {
+    const out = await handleManagePharmacyMembership(admin, actor, req.body);
+    return res.status(out.status).json(out.body);
+  }
+
+  if (
+    req.method === "POST" &&
+    req.body?.action === "update_entitlement_policy"
+  ) {
+    const out = await handleUpdateEntitlementPolicy(admin, actor, req.body);
+    return res.status(out.status).json(out.body);
+  }
 
   // Master Admin enquiry review. No payment or activation.
   if (
@@ -1240,10 +1332,12 @@ export function createBillingHandler(
         txRes,
         invRes,
         billingSettings,
+        pharmacyEnquiries,
+        statusHistory,
       ] = await Promise.all([
         admin
           .from("pharmacies")
-          .select("id, pharmacy_code, pharmacy_name, pharmacy_type, organization_id, organization_name, email")
+          .select("id, pharmacy_code, pharmacy_name, pharmacy_type, organization_id, organization_name, owner_name, email, phone, city, state, slug, website_status, account_status, created_at, trial_consumed_at")
           .is("archived_at", null)
           .order("pharmacy_name", { ascending: true }),
         admin
@@ -1272,6 +1366,21 @@ export function createBillingHandler(
           .order("invoice_date", { ascending: false })
           .limit(200),
         getOrDefaultBillingSettings(admin),
+        safeSupplementaryQuery(async () =>
+          await admin
+            .from("membership_enquiries")
+            .select("*")
+            .not("pharmacy_id", "is", null)
+            .order("created_at", { ascending: false })
+            .limit(200)
+        ),
+        safeSupplementaryQuery(async () =>
+          await admin
+            .from("membership_status_history")
+            .select("*")
+            .order("created_at", { ascending: false })
+            .limit(200)
+        ),
       ]);
 
       if (pharmRes.error) return res.status(500).json({ error: pharmRes.error.message });
@@ -1279,10 +1388,12 @@ export function createBillingHandler(
       const transactions = (txRes.data ?? []) as PaymentTransaction[];
       const subscriptions = (subsRes.data ?? []) as Subscription[];
       const plans = (plansRes.data ?? []) as SubscriptionPlan[];
+      const pharmacyList = (pharmRes.data ?? []) as Array<Record<string, unknown>>;
 
-      // Revenue STRICTLY from confirmed transactions (captured / refunded / partially_refunded)
+      // Revenue STRICTLY from confirmed non-complimentary transactions (captured / refunded / partially_refunded)
       const confirmedTx = transactions.filter((t) =>
-        ["captured", "refunded", "partially_refunded"].includes(t.status)
+        ["captured", "refunded", "partially_refunded"].includes(t.status) &&
+        t.provider !== "complimentary"
       );
       const grossCollected = confirmedTx.reduce(
         (sum, t) => sum + Number(t.total_amount || 0),
@@ -1293,6 +1404,73 @@ export function createBillingHandler(
         0
       );
       const netCollected = Math.max(0, Math.round((grossCollected - totalRefunds) * 100) / 100);
+
+      const nowMs = Date.now();
+      const sevenDaysFromNowMs = nowMs + 7 * 86_400_000;
+
+      const isActiveTrialSub = (s: Subscription) => {
+        if (s.status !== "trialing") return false;
+        const endMs = s.trial_ends_at ? Date.parse(s.trial_ends_at) : (s.current_period_end ? Date.parse(s.current_period_end) : 0);
+        return !endMs || endMs >= nowMs;
+      };
+      const isExpiredSub = (s: Subscription) => {
+        if (s.status === "expired") return true;
+        if (s.status === "trialing") {
+          const endMs = s.trial_ends_at ? Date.parse(s.trial_ends_at) : (s.current_period_end ? Date.parse(s.current_period_end) : 0);
+          return Boolean(endMs && endMs < nowMs);
+        }
+        if (s.status === "active") {
+          const endMs = s.current_period_end ? Date.parse(s.current_period_end) : 0;
+          return Boolean(endMs && endMs < nowMs);
+        }
+        return false;
+      };
+      const isActivePaidSub = (s: Subscription) =>
+        s.status === "active" &&
+        !s.is_complimentary &&
+        s.activation_source !== "complimentary" &&
+        !isExpiredSub(s);
+
+      const activeFreeTrials = subscriptions.filter(isActiveTrialSub).length;
+      const monthlyMembers = subscriptions.filter(
+        (s) => isActivePaidSub(s) && s.billing_cycle === "monthly"
+      ).length;
+      const sixMonthMembers = subscriptions.filter(
+        (s) => isActivePaidSub(s) && s.billing_cycle === "half_yearly"
+      ).length;
+      const yearlyMembers = subscriptions.filter(
+        (s) => isActivePaidSub(s) && (s.billing_cycle === "yearly" || s.billing_cycle === "annual")
+      ).length;
+      const complimentaryAccounts = subscriptions.filter(
+        (s) =>
+          s.status === "active" &&
+          (s.is_complimentary || s.activation_source === "complimentary") &&
+          !isExpiredSub(s)
+      ).length;
+      const suspendedAccounts = pharmacyList.filter((p) => p.account_status === "suspended").length ||
+        subscriptions.filter((s) => s.status === "paused").length;
+      const upcomingExpirations = subscriptions.filter((s) => {
+        if (!["trialing", "active"].includes(s.status)) return false;
+        const rawEnd = s.status === "trialing" ? (s.trial_ends_at ?? s.current_period_end) : s.current_period_end;
+        const endMs = rawEnd ? Date.parse(rawEnd) : 0;
+        return endMs >= nowMs && endMs <= sevenDaysFromNowMs;
+      }).length;
+
+      const trialBasePharmacies = pharmacyList.filter((p) => Boolean(p.trial_consumed_at)).length || subscriptions.length;
+      const paidConvertedPharmacies = new Set(
+        confirmedTx.map((t) => t.pharmacy_id)
+      ).size;
+      const trialToPaidConversionPercent =
+        trialBasePharmacies > 0
+          ? Math.round((paidConvertedPharmacies / trialBasePharmacies) * 1000) / 10
+          : 0;
+
+      const pendingEnquiriesCount = (pharmacyEnquiries as Array<Record<string, unknown>>).filter(
+        (e) =>
+          typeof e.status === "string" &&
+          ["initiated", "pending", "under_review", "payment_verified"].includes(e.status) &&
+          (typeof e.expires_at !== "string" || Date.parse(e.expires_at) > nowMs)
+      ).length;
 
       const planCounts = plans.map((plan) => ({
         planId: plan.id,
@@ -1307,17 +1485,29 @@ export function createBillingHandler(
         totalSubscriptions: subscriptions.length,
         activeSubscriptions: subscriptions.filter((s) => s.status === "active").length,
         trialSubscriptions: subscriptions.filter((s) => s.status === "trialing").length,
-        expiredSubscriptions: subscriptions.filter((s) => s.status === "expired").length,
+        expiredSubscriptions: subscriptions.filter(isExpiredSub).length,
         canceledSubscriptions: subscriptions.filter((s) => s.status === "canceled").length,
         pastDueSubscriptions: subscriptions.filter((s) => s.status === "past_due").length,
         paymentFailures: transactions.filter((t) => t.status === "failed").length,
         grossCollected: Math.round(grossCollected * 100) / 100,
         totalRefunds: Math.round(totalRefunds * 100) / 100,
         netCollected,
+        totalPharmacies: pharmacyList.length,
+        activeFreeTrials,
+        monthlyMembers,
+        sixMonthMembers,
+        yearlyMembers,
+        suspendedAccounts,
+        complimentaryAccounts,
+        pendingEnquiries: pendingEnquiriesCount,
+        verifiedPaymentsCount: confirmedTx.length,
+        upcomingExpirations,
+        trialToPaidConversionPercent,
       };
 
       return res.status(200).json({
         gatewayStatus,
+        razorpayActive: Boolean(billingSettings.razorpay_active),
         billingSettings,
         metrics,
         planCounts,
@@ -1327,6 +1517,9 @@ export function createBillingHandler(
         subscriptions,
         transactions,
         invoices: invRes.data ?? [],
+        pharmacyEnquiries,
+        statusHistory,
+        pricingCatalog: PREMIUM_DURATION_CATALOG,
       });
     }
 
@@ -1436,6 +1629,26 @@ export function createBillingHandler(
       return res.status(404).json({ error: "Pharmacy not found." });
     }
 
+    const [membershipEnquiries, statusHistory, membershipContacts] = await Promise.all([
+      safeSupplementaryQuery(async () =>
+        await admin
+          .from("membership_enquiries")
+          .select("*")
+          .eq("pharmacy_id", pharmacyId)
+          .order("created_at", { ascending: false })
+          .limit(30)
+      ),
+      safeSupplementaryQuery(async () =>
+        await admin
+          .from("membership_status_history")
+          .select("*")
+          .eq("pharmacy_id", pharmacyId)
+          .order("created_at", { ascending: false })
+          .limit(30)
+      ),
+      loadPublishedPlatformMembershipContacts(admin).catch(() => null),
+    ]);
+
     if (
       domainsRes.error ||
       staffRes.error ||
@@ -1472,15 +1685,22 @@ export function createBillingHandler(
       plan: currentPlan,
       gracePeriodDays: billingSettings.grace_period_days,
     });
+    const entitlements = evaluateMembershipEntitlements({
+      subscription: currentSubscription,
+      plan: currentPlan,
+      billingSettings,
+    });
 
     return res.status(200).json({
       gatewayStatus,
+      razorpayActive: Boolean(billingSettings.razorpay_active),
       billingSettings,
       pharmacy,
       plans,
       currentSubscription,
       currentPlan,
       access,
+      entitlements,
       usage: {
         domainsUsed: (domainsRes.data ?? []).length,
         staffUsed: (staffRes.data ?? []).length,
@@ -1490,6 +1710,10 @@ export function createBillingHandler(
       transactions: txRes.data ?? [],
       invoices: invRes.data ?? [],
       notifications: eventsRes.data ?? [],
+      membershipEnquiries,
+      statusHistory,
+      membershipContacts,
+      pricingCatalog: PREMIUM_DURATION_CATALOG,
     });
   }
 

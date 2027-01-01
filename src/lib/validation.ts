@@ -195,6 +195,12 @@ export const websiteBrandingSchema = z.object({
     .nullable()
     .optional()
     .refine((val) => !val || isSafeHttpUrl(val), "Favicon URL must be a valid http(s) URL."),
+  ogImageUrl: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .refine((val) => !val || isSafeHttpUrl(val), "Open Graph image URL must be a valid http(s) URL."),
   primaryColor: z.string().regex(HEX_COLOR_REGEX, "Primary color must be a 6-digit hex code."),
   secondaryColor: z.string().regex(HEX_COLOR_REGEX, "Secondary color must be a 6-digit hex code."),
   accentColor: z.string().regex(HEX_COLOR_REGEX, "Accent color must be a 6-digit hex code."),
@@ -209,6 +215,56 @@ export const websiteBrandingSchema = z.object({
   showContactInHeader: z.boolean(),
   ctaLabel: z.string().trim().max(60).default("Contact Pharmacy"),
   copyrightText: z.string().trim().max(160).default(""),
+  openingHours: z.string().trim().max(120).optional(),
+  socialLinks: z
+    .object({
+      website: z.string().trim().max(240).optional().refine((v) => !v || isSafeHttpUrl(v), "Invalid website URL."),
+      instagram: z.string().trim().max(240).optional().refine((v) => !v || isSafeHttpUrl(v), "Invalid Instagram URL."),
+      facebook: z.string().trim().max(240).optional().refine((v) => !v || isSafeHttpUrl(v), "Invalid Facebook URL."),
+      linkedin: z.string().trim().max(240).optional().refine((v) => !v || isSafeHttpUrl(v), "Invalid LinkedIn URL."),
+      x: z.string().trim().max(240).optional().refine((v) => !v || isSafeHttpUrl(v), "Invalid X URL."),
+      youtube: z.string().trim().max(240).optional().refine((v) => !v || isSafeHttpUrl(v), "Invalid YouTube URL."),
+    })
+    .optional(),
+  whatsappNumber: z
+    .string()
+    .trim()
+    .max(24)
+    .optional()
+    .refine(
+      (val) => !val || /^\+[1-9]\d{7,14}$/.test(val.replace(/[\s\-().]/g, "")),
+      "Enter a valid international WhatsApp number (e.g., +919876543210)."
+    ),
+  whatsappPrefillText: z.string().trim().max(240).optional(),
+  showWhatsappCta: z.boolean().optional(),
+  animationPreset: z.enum(["none", "subtle", "elevated"]).optional(),
+  removePlatformBranding: z.boolean().optional(),
+  templateCategory: z.string().trim().max(40).optional(),
+  headerLayout: z.enum(["split", "centered", "stacked", "minimal", "utility-bar"]).optional(),
+  heroStyle: z
+    .enum([
+      "gradient-banner",
+      "clinical-split",
+      "editorial",
+      "compact-card",
+      "dark-slate",
+      "botanical",
+      "framed",
+    ])
+    .optional(),
+  cardStyle: z.enum(["bordered", "elevated", "flat-tint", "left-accent"]).optional(),
+  borderRadiusScale: z.enum(["sharp", "medium", "rounded", "pill"]).optional(),
+  sectionSpacing: z.enum(["compact", "balanced", "spacious"]).optional(),
+  servicesLayout: z.enum(["grid-4", "grid-3", "grid-2", "list-cards"]).optional(),
+  galleryLayout: z.enum(["grid-3", "grid-2", "strip"]).optional(),
+  emergencyPhone: z
+    .string()
+    .trim()
+    .max(24)
+    .optional()
+    .or(z.literal("")),
+  prescriptionGuidance: z.string().trim().max(320).optional(),
+  showComplianceBadge: z.boolean().optional(),
 });
 
 export const websiteSectionSchema = z.object({
@@ -218,6 +274,7 @@ export const websiteSectionSchema = z.object({
     "about",
     "pharmacy_details",
     "services",
+    "gallery",
     "licence_info",
     "pharmacist_info",
     "compliance_info",
@@ -238,6 +295,7 @@ export const websiteSectionSchema = z.object({
         .nullable()
         .optional()
         .refine((val) => !val || isSafeHttpUrl(val), "Image URL must be a valid http(s) URL."),
+      imageAlt: z.string().trim().max(160).optional(),
       ctaLabel: z.string().trim().max(60).optional(),
       ctaPath: z
         .string()
@@ -247,6 +305,16 @@ export const websiteSectionSchema = z.object({
         .refine((val) => !val || isSafeNavigationTarget(val), "Invalid or unsafe CTA link."),
       badgeText: z.string().trim().max(80).optional(),
       highlights: z.array(z.string().trim().max(140)).max(12).optional(),
+      galleryItems: z
+        .array(
+          z.object({
+            imageUrl: z.string().trim().refine((val) => isSafeHttpUrl(val), "Gallery image URL must be http(s)."),
+            caption: z.string().trim().max(160).optional(),
+            altText: z.string().trim().max(160).optional(),
+          })
+        )
+        .max(12)
+        .optional(),
       hoursSummary: z.string().trim().max(240).optional(),
       mapEmbedNote: z.string().trim().max(240).optional(),
     })
@@ -269,6 +337,11 @@ export const pharmacyLicenseSchema = z.object({
   holder_name: z.string().trim().min(2, "Licence holder name is required.").max(140),
   valid_from: z.string().trim().optional().or(z.literal("")),
   valid_until: z.string().trim().optional().or(z.literal("")),
+  validity_mode: z.enum(["perpetual_5yr_retention", "fixed_expiry"]).default("perpetual_5yr_retention"),
+  form_number: z.string().trim().max(80).optional().or(z.literal("")),
+  retention_fee_due_date: z.string().trim().optional().or(z.literal("")),
+  last_retention_paid_at: z.string().trim().optional().or(z.literal("")),
+  authority_portal_reference: z.string().trim().max(160).optional().or(z.literal("")),
   license_status: z
     .enum([
       "active",
@@ -290,6 +363,7 @@ export const pharmacistFormSchema = z.object({
   full_name: z.string().trim().min(2, "Pharmacist name is required.").max(120),
   registration_number: z.string().trim().min(2, "Registration number is required.").max(80),
   registration_council: z.string().trim().min(2, "Registration authority/council is required.").max(140),
+  council_state: z.string().trim().max(80).optional().or(z.literal("")),
   qualification: z.string().trim().max(120).optional().or(z.literal("")),
   role_title: z.string().trim().min(2).max(100).default("Registered Pharmacist"),
   is_in_charge: z.boolean().default(false),
@@ -565,4 +639,30 @@ export const profileSelfUpdateSchema = z.object({
     .regex(PHONE_REGEX, "Enter a valid phone number.")
     .optional()
     .or(z.literal("")),
+});
+
+export const pharmacyLegalPolicySchema = z.object({
+  policy_type: z.enum([
+    "privacy_notice",
+    "website_terms",
+    "medical_disclaimer",
+    "grievance_disclosure",
+  ]),
+  title: z.string().trim().min(2, "Policy title must be at least 2 characters.").max(160),
+  version: z.string().trim().min(1, "Version is required.").max(50),
+  document_content: z
+    .string()
+    .trim()
+    .min(20, "Policy content must be at least 20 characters.")
+    .max(200000, "Policy content is too large.")
+    .refine(
+      (value) => !/<\s*(script|iframe|object|embed|style|link|form)\b/i.test(value),
+      "Unsafe HTML tags are not permitted in pharmacy policy text."
+    )
+    .refine(
+      (value) => !/\bon[a-z]+\s*=/i.test(value) && !/javascript:/i.test(value),
+      "Executable markup or script attributes are not permitted."
+    ),
+  effective_date: z.string().trim().optional().or(z.literal("")),
+  review_acknowledged: z.boolean().default(false),
 });

@@ -1,6 +1,10 @@
 import { requireSupabaseClient } from "@/services/supabaseClient";
 import { logAuditEvent } from "@/services/auditService";
 import {
+  evaluateWebsitePublishReadiness,
+} from "@/lib/prePublishChecks";
+import {
+  pharmacyLegalPolicySchema,
   sanitizeFileName,
   validateSvgSafety,
   validateUploadFile,
@@ -13,10 +17,16 @@ import {
   buildDefaultSections,
   DEFAULT_PUBLIC_PAGES_META,
 } from "@/modules/website-builder/defaultConfig";
-import { DESIGN_PRESETS } from "@/modules/website-builder/presets";
+import {
+  DESIGN_PRESETS,
+  type DesignPresetDefinition,
+} from "@/modules/website-builder/presets";
+import type { PublicPharmacyLegalNoticeItem } from "@/modules/website-builder/PharmacyTemplateRenderer";
 import type {
   AppRole,
   Pharmacy,
+  PharmacyLegalPolicy,
+  PharmacyLegalPolicyType,
   PharmacySeoSettingsConfig,
   PublicPharmacySite,
   PublicationStatus,
@@ -73,6 +83,7 @@ export interface PublicPharmacyWebsiteBundle {
     structured_data?: Record<string, unknown>;
   }>;
   disclosures: PublicDisclosureItem[];
+  legalNotices?: PublicPharmacyLegalNoticeItem[];
   lastPublishedAt: string | null;
 }
 
@@ -118,21 +129,247 @@ export async function listWebsiteTemplates(): Promise<WebsiteTemplate[]> {
     .eq("is_active", true)
     .order("name", { ascending: true });
 
+  const fallbackRows: WebsiteTemplate[] = DESIGN_PRESETS.map((preset) => ({
+    id: preset.code,
+    code: preset.code,
+    name: preset.name,
+    description: preset.description,
+    category: preset.category,
+    layout_variant: preset.heroStyle,
+    available_in_trial: preset.availableInTrial,
+    available_in_premium: preset.availableInPremium,
+    is_featured: preset.isFeatured,
+    is_default: preset.isDefault,
+    is_retired: false,
+    sort_order: preset.sortOrder,
+    supported_pharmacy_types: preset.supportedPharmacyTypes,
+    default_branding: preset.brandingDefaults,
+    default_sections: [],
+    is_active: true,
+    created_at: new Date(0).toISOString(),
+    updated_at: new Date(0).toISOString(),
+  }));
+
   if (error || !data || data.length === 0) {
-    return DESIGN_PRESETS.map((preset) => ({
-      id: preset.code,
-      code: preset.code,
-      name: preset.name,
-      description: preset.description,
-      supported_pharmacy_types: ["retail", "hospital"],
-      default_branding: preset.brandingDefaults,
-      default_sections: [],
-      is_active: true,
-      created_at: new Date(0).toISOString(),
-      updated_at: new Date(0).toISOString(),
-    }));
+    return fallbackRows;
   }
-  return data as WebsiteTemplate[];
+
+  const byCode = new Map<string, WebsiteTemplate>();
+  for (const row of fallbackRows) {
+    byCode.set(row.code, row);
+  }
+  for (const dbRow of data as WebsiteTemplate[]) {
+    if (dbRow.is_retired) {
+      byCode.delete(dbRow.code);
+      continue;
+    }
+    byCode.set(dbRow.code, {
+      ...(byCode.get(dbRow.code) ?? {}),
+      ...dbRow,
+    });
+  }
+  return Array.from(byCode.values()).sort(
+    (a, b) => (a.sort_order ?? 100) - (b.sort_order ?? 100)
+  );
+}
+
+export async function listAllWebsiteTemplatesForAdmin(): Promise<WebsiteTemplate[]> {
+  const fallbackRows: WebsiteTemplate[] = DESIGN_PRESETS.map((preset) => ({
+    id: preset.code,
+    code: preset.code,
+    name: preset.name,
+    description: preset.description,
+    category: preset.category,
+    layout_variant: preset.heroStyle,
+    available_in_trial: preset.availableInTrial,
+    available_in_premium: preset.availableInPremium,
+    is_featured: preset.isFeatured,
+    is_default: preset.isDefault,
+    is_retired: false,
+    sort_order: preset.sortOrder,
+    supported_pharmacy_types: preset.supportedPharmacyTypes,
+    default_branding: preset.brandingDefaults,
+    default_sections: [],
+    is_active: true,
+    created_at: new Date(0).toISOString(),
+    updated_at: new Date(0).toISOString(),
+  }));
+
+  try {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from("website_templates")
+      .select("*")
+      .order("sort_order", { ascending: true })
+      .order("name", { ascending: true });
+
+    if (error || !data || data.length === 0) {
+      return fallbackRows;
+    }
+    return data as WebsiteTemplate[];
+  } catch {
+    return fallbackRows;
+  }
+}
+
+export async function updateWebsiteTemplateAdmin(
+  templateCode: string,
+  updates: Partial<
+    Pick<
+      WebsiteTemplate,
+      | "is_active"
+      | "available_in_trial"
+      | "available_in_premium"
+      | "is_featured"
+      | "is_default"
+      | "is_retired"
+      | "sort_order"
+    >
+  >
+): Promise<WebsiteTemplate> {
+  const supabase = requireSupabaseClient();
+  if (updates.is_default === true) {
+    await supabase
+      .from("website_templates")
+      .update({ is_default: false })
+      .neq("code", templateCode);
+  }
+
+  const { data, error } = await supabase
+    .from("website_templates")
+    .update(updates)
+    .eq("code", templateCode)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message ?? "Failed to update website template settings.");
+  }
+
+  await logAuditEvent({
+    action: "website.template_admin_updated",
+    resourceType: "website_template",
+    resourceId: (data as WebsiteTemplate).id,
+    metadata: { templateCode, ...updates },
+  });
+
+  return data as WebsiteTemplate;
+}
+
+export function buildSafeTemplateSwitchDraft(params: {
+  targetTemplate: DesignPresetDefinition;
+  currentBranding: WebsiteBrandingConfig;
+  currentHomeSections: WebsiteSectionConfig[];
+  preserveBrandingColors?: boolean;
+  reorderSections?: boolean;
+}): { nextBranding: WebsiteBrandingConfig; nextSections: WebsiteSectionConfig[] } {
+  const {
+    targetTemplate,
+    currentBranding,
+    currentHomeSections,
+    preserveBrandingColors = false,
+    reorderSections = true,
+  } = params;
+
+  const nextBranding: WebsiteBrandingConfig = {
+    ...currentBranding,
+    ...targetTemplate.brandingDefaults,
+    designPreset: targetTemplate.code,
+    templateCategory: targetTemplate.category,
+    headerLayout: targetTemplate.headerLayout,
+    heroStyle: targetTemplate.heroStyle,
+    cardStyle: targetTemplate.cardStyle,
+    borderRadiusScale: targetTemplate.borderRadiusScale,
+    sectionSpacing: targetTemplate.sectionSpacing,
+    servicesLayout: targetTemplate.servicesLayout,
+    galleryLayout: targetTemplate.galleryLayout,
+    businessName: currentBranding.businessName,
+    tagline: currentBranding.tagline,
+    logoUrl: currentBranding.logoUrl,
+    faviconUrl: currentBranding.faviconUrl,
+    ogImageUrl: currentBranding.ogImageUrl,
+    openingHours: currentBranding.openingHours,
+    socialLinks: currentBranding.socialLinks,
+    whatsappNumber: currentBranding.whatsappNumber,
+    whatsappPrefillText: currentBranding.whatsappPrefillText,
+    showWhatsappCta: currentBranding.showWhatsappCta,
+    emergencyPhone: currentBranding.emergencyPhone,
+    prescriptionGuidance: currentBranding.prescriptionGuidance,
+    copyrightText: currentBranding.copyrightText,
+    ...(preserveBrandingColors
+      ? {
+          primaryColor: currentBranding.primaryColor,
+          secondaryColor: currentBranding.secondaryColor,
+          accentColor: currentBranding.accentColor,
+          backgroundColor: currentBranding.backgroundColor,
+          textColor: currentBranding.textColor,
+        }
+      : {}),
+  };
+
+  let nextSections = [...currentHomeSections];
+  if (reorderSections && targetTemplate.defaultSectionOrder.length > 0) {
+    const orderLookup = new Map<string, number>();
+    targetTemplate.defaultSectionOrder.forEach((secType, idx) => {
+      orderLookup.set(secType, idx);
+    });
+    nextSections = [...currentHomeSections]
+      .sort((a, b) => {
+        const idxA = orderLookup.get(a.type) ?? 99;
+        const idxB = orderLookup.get(b.type) ?? 99;
+        if (idxA !== idxB) return idxA - idxB;
+        return a.order - b.order;
+      })
+      .map((sec, idx) => ({ ...sec, order: idx }));
+  }
+
+  return { nextBranding, nextSections };
+}
+
+export async function switchWebsiteTemplateSafely(params: {
+  pharmacyId: string;
+  targetTemplate: DesignPresetDefinition;
+  currentBranding: WebsiteBrandingConfig;
+  currentHomeSections: WebsiteSectionConfig[];
+  homePageId: string;
+  preserveBrandingColors?: boolean;
+  reorderSections?: boolean;
+}): Promise<{ settings: WebsiteSettings; homePage: WebsitePage }> {
+  const {
+    pharmacyId,
+    targetTemplate,
+    currentBranding,
+    currentHomeSections,
+    homePageId,
+    preserveBrandingColors = false,
+    reorderSections = true,
+  } = params;
+
+  const { nextBranding, nextSections } = buildSafeTemplateSwitchDraft({
+    targetTemplate,
+    currentBranding,
+    currentHomeSections,
+    preserveBrandingColors,
+    reorderSections,
+  });
+
+  const [settings, homePage] = await Promise.all([
+    saveDraftBranding(pharmacyId, nextBranding),
+    saveDraftPageSections(pharmacyId, homePageId, nextSections),
+  ]);
+
+  await logAuditEvent({
+    action: "website.template_switched_safely",
+    resourceType: "website_settings",
+    resourceId: settings.id,
+    pharmacyId,
+    metadata: {
+      templateCode: targetTemplate.code,
+      preservedCustomColors: preserveBrandingColors,
+    },
+  });
+
+  return { settings, homePage };
 }
 
 export async function ensureWebsiteConfiguration(pharmacy: Pharmacy): Promise<{
@@ -503,6 +740,12 @@ export async function publishWebsite(
   if (actorRole === "pharmacy_staff") {
     throw new Error("Forbidden: pharmacy staff cannot publish website changes.");
   }
+  if (pharmacy.compliance_publishing_restricted && actorRole !== "super_admin") {
+    throw new Error(
+      pharmacy.compliance_restriction_reason ||
+        "Publishing restricted by platform compliance review."
+    );
+  }
   if (pharmacy.require_publish_approval && actorRole !== "super_admin") {
     throw new Error(
       "Approval required: submit changes for Master Admin approval before publishing."
@@ -516,6 +759,19 @@ export async function publishWebsite(
   const validatedBranding = websiteBrandingSchema.safeParse(brandingToPublish);
   if (!validatedBranding.success) {
     throw new Error(validatedBranding.error.issues[0]?.message ?? "Invalid draft branding.");
+  }
+
+  const readiness = evaluateWebsitePublishReadiness({
+    pharmacy,
+    branding: brandingToPublish,
+    pages,
+    canPublishEntitlement: true,
+  });
+  const criticalSafetyBlock = readiness.safetyIssues.find((s) => s.severity === "blocking");
+  if (criticalSafetyBlock) {
+    throw new Error(
+      `Content safety check blocked publish (${criticalSafetyBlock.sectionTitle}): ${criticalSafetyBlock.message}`
+    );
   }
 
   const now = new Date().toISOString();
@@ -805,7 +1061,7 @@ export async function fetchPublishedWebsiteBundle(
 
   const site = siteRow as PublicPharmacySite;
 
-  const [configsRes, disclosuresRes] = await Promise.all([
+  const [configsRes, disclosuresRes, legalNotices] = await Promise.all([
     supabase
       .from("public_website_configs")
       .select("*")
@@ -814,6 +1070,7 @@ export async function fetchPublishedWebsiteBundle(
       .from("public_pharmacy_disclosures")
       .select("*")
       .eq("pharmacy_id", site.pharmacy_id),
+    fetchPublicPharmacyLegalNotices(site.pharmacy_id),
   ]);
 
   if (configsRes.error) throw new Error(configsRes.error.message);
@@ -892,6 +1149,169 @@ export async function fetchPublishedWebsiteBundle(
       structured_data: row.structured_data ?? {},
     })),
     disclosures: (disclosuresRes.data ?? []) as PublicDisclosureItem[],
+    legalNotices,
     lastPublishedAt: homeRow.last_published_at,
   };
+}
+
+export async function fetchPublicPharmacyLegalNotices(
+  pharmacyId: string
+): Promise<PublicPharmacyLegalNoticeItem[]> {
+  try {
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase.rpc("get_public_pharmacy_legal_notices", {
+      p_pharmacy_id: pharmacyId,
+    });
+    if (error || !Array.isArray(data)) {
+      return [];
+    }
+    return data as PublicPharmacyLegalNoticeItem[];
+  } catch {
+    return [];
+  }
+}
+
+export async function listPharmacyLegalPolicies(
+  pharmacyId: string
+): Promise<PharmacyLegalPolicy[]> {
+  const supabase = requireSupabaseClient();
+  const { data, error } = await supabase
+    .from("pharmacy_legal_policies")
+    .select("*")
+    .eq("pharmacy_id", pharmacyId)
+    .order("policy_type", { ascending: true })
+    .order("updated_at", { ascending: false });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? []) as PharmacyLegalPolicy[];
+}
+
+export async function savePharmacyLegalPolicyDraft(
+  pharmacyId: string,
+  actorUserId: string,
+  input: {
+    policy_type: PharmacyLegalPolicyType;
+    title: string;
+    version: string;
+    document_content: string;
+    effective_date?: string | null;
+    review_acknowledged: boolean;
+  }
+): Promise<PharmacyLegalPolicy> {
+  const parsed = pharmacyLegalPolicySchema.safeParse(input);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? "Invalid pharmacy policy content.");
+  }
+
+  const supabase = requireSupabaseClient();
+  const { data: existingDraft } = await supabase
+    .from("pharmacy_legal_policies")
+    .select("id")
+    .eq("pharmacy_id", pharmacyId)
+    .eq("policy_type", parsed.data.policy_type)
+    .eq("status", "draft")
+    .maybeSingle();
+
+  let saved: PharmacyLegalPolicy;
+  if (existingDraft?.id) {
+    const { data, error } = await supabase
+      .from("pharmacy_legal_policies")
+      .update({
+        title: parsed.data.title,
+        version: parsed.data.version,
+        document_content: parsed.data.document_content,
+        effective_date: parsed.data.effective_date || null,
+        review_acknowledged: parsed.data.review_acknowledged,
+        updated_by: actorUserId,
+      })
+      .eq("id", existingDraft.id)
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message ?? "Failed to update policy draft.");
+    saved = data as PharmacyLegalPolicy;
+  } else {
+    const { data, error } = await supabase
+      .from("pharmacy_legal_policies")
+      .insert({
+        pharmacy_id: pharmacyId,
+        policy_type: parsed.data.policy_type,
+        title: parsed.data.title,
+        version: parsed.data.version,
+        document_content: parsed.data.document_content,
+        effective_date: parsed.data.effective_date || null,
+        review_acknowledged: parsed.data.review_acknowledged,
+        status: "draft",
+        updated_by: actorUserId,
+      })
+      .select("*")
+      .single();
+    if (error || !data) throw new Error(error?.message ?? "Failed to create policy draft.");
+    saved = data as PharmacyLegalPolicy;
+  }
+
+  await logAuditEvent({
+    action: "pharmacy_legal_policy.draft_saved",
+    resourceType: "pharmacy_legal_policy",
+    resourceId: saved.id,
+    pharmacyId,
+    metadata: { policyType: parsed.data.policy_type, version: parsed.data.version },
+  });
+
+  return saved;
+}
+
+export async function publishPharmacyLegalPolicy(
+  pharmacyId: string,
+  policyId: string,
+  actorUserId: string
+): Promise<PharmacyLegalPolicy> {
+  const supabase = requireSupabaseClient();
+  const { data: targetPolicy, error: fetchErr } = await supabase
+    .from("pharmacy_legal_policies")
+    .select("*")
+    .eq("id", policyId)
+    .eq("pharmacy_id", pharmacyId)
+    .single();
+
+  if (fetchErr || !targetPolicy) {
+    throw new Error(fetchErr?.message ?? "Policy draft not found.");
+  }
+  const typedTarget = targetPolicy as PharmacyLegalPolicy;
+
+  // Retire previous published policy of same type for this pharmacy only
+  await supabase
+    .from("pharmacy_legal_policies")
+    .update({ status: "retired", updated_by: actorUserId })
+    .eq("pharmacy_id", pharmacyId)
+    .eq("policy_type", typedTarget.policy_type)
+    .eq("status", "published")
+    .neq("id", policyId);
+
+  const { data: published, error: pubErr } = await supabase
+    .from("pharmacy_legal_policies")
+    .update({
+      status: "published",
+      published_at: new Date().toISOString(),
+      updated_by: actorUserId,
+    })
+    .eq("id", policyId)
+    .eq("pharmacy_id", pharmacyId)
+    .select("*")
+    .single();
+
+  if (pubErr || !published) {
+    throw new Error(pubErr?.message ?? "Failed to publish pharmacy legal policy.");
+  }
+
+  await logAuditEvent({
+    action: "pharmacy_legal_policy.published",
+    resourceType: "pharmacy_legal_policy",
+    resourceId: policyId,
+    pharmacyId,
+    metadata: { policyType: typedTarget.policy_type, version: typedTarget.version },
+  });
+
+  return published as PharmacyLegalPolicy;
 }

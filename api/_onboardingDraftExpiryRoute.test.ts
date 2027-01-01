@@ -79,13 +79,32 @@ const intent = {
 };
 
 function mockProfile(data: unknown) {
-  mocks.from.mockReturnValue({
-    select: vi.fn().mockReturnThis(),
-    eq: vi.fn().mockReturnThis(),
-    maybeSingle: vi.fn().mockResolvedValue({
-      data,
-      error: null,
-    }),
+  mocks.from.mockImplementation((table: string) => {
+    if (table === "profiles") {
+      return {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data,
+          error: null,
+        }),
+      };
+    }
+
+    if (table === "membership_enquiries") {
+      return {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: null,
+          error: null,
+        }),
+      };
+    }
+
+    throw new Error(`Unexpected table query: ${table}`);
   });
 }
 

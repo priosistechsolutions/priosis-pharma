@@ -4,7 +4,7 @@
 
 @layer base {
   :root {
-    --background: 210 33% 97%;
+    --background: 210 33% 98%;
     --foreground: 215 68% 14%;
     --card: 0 0% 100%;
     --card-foreground: 215 68% 14%;
@@ -14,7 +14,7 @@
     --primary-foreground: 0 0% 100%;
     --secondary: 174 84% 32%;
     --secondary-foreground: 0 0% 100%;
-    --muted: 214 25% 93%;
+    --muted: 214 25% 94%;
     --muted-foreground: 215 20% 42%;
     --accent: 172 66% 94%;
     --accent-foreground: 174 84% 24%;
@@ -26,11 +26,81 @@
     --radius: 0.625rem;
   }
 
+  .dark {
+    --background: 218 42% 8%;
+    --foreground: 210 30% 96%;
+    --card: 218 36% 12%;
+    --card-foreground: 210 30% 96%;
+    --popover: 218 36% 12%;
+    --popover-foreground: 210 30% 96%;
+    --primary: 174 72% 40%;
+    --primary-foreground: 218 42% 8%;
+    --secondary: 215 45% 22%;
+    --secondary-foreground: 210 30% 96%;
+    --muted: 217 30% 18%;
+    --muted-foreground: 215 20% 68%;
+    --accent: 174 42% 18%;
+    --accent-foreground: 172 72% 82%;
+    --destructive: 0 65% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 217 28% 22%;
+    --input: 217 28% 22%;
+    --ring: 174 72% 42%;
+  }
+
   * {
     @apply border-border;
   }
 
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 4.75rem;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
-    @apply bg-background text-foreground font-sans;
+    @apply bg-background text-foreground font-sans antialiased transition-colors duration-200;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer utilities {
+  .priosis-card-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md;
+  }
+
+  .min-h-dvh-safe {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .pb-safe {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .pt-safe {
+    padding-top: max(0px, env(safe-area-inset-top));
+  }
+
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
   }
 }

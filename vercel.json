@@ -43,8 +43,20 @@
       "destination": "/api/sitemap"
     },
     {
+      "source": "/sitemap-index.xml",
+      "destination": "/api/sitemap?doc=index"
+    },
+    {
       "source": "/robots.txt",
       "destination": "/api/robots"
+    },
+    {
+      "source": "/llms.txt",
+      "destination": "/api/robots?doc=llms"
+    },
+    {
+      "source": "/llms-full.txt",
+      "destination": "/api/robots?doc=llms-full"
     },
     {
       "source": "/api/(.*)",

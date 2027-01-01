@@ -9,10 +9,12 @@ import { DEFAULT_PLATFORM_SITE_CONFIG } from "./defaultConfig";
 import { normalizePlatformSiteConfig } from "./configNormalizer";
 import type {
   PlatformSiteConfig,
+  PlatformSiteSettingsHistoryEntry,
   PlatformSiteSettingsRecord,
 } from "./types";
 
 const SETTINGS_TABLE = "platform_site_settings";
+const HISTORY_TABLE = "platform_site_settings_history";
 const PUBLIC_SETTINGS_RPC = "get_public_platform_site_settings";
 const STORAGE_BUCKET = "public-brand-assets";
 
@@ -102,6 +104,50 @@ export async function publishPlatformSettings(
   });
 
   return data;
+}
+
+export async function fetchPlatformSettingsHistory(
+  limit = 20
+): Promise<PlatformSiteSettingsHistoryEntry[]> {
+  const supabase = requireSupabaseClient();
+  const { data, error } = await supabase
+    .from(HISTORY_TABLE)
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as PlatformSiteSettingsHistoryEntry[]).map((entry) => ({
+    ...entry,
+    config_snapshot: normalizePlatformSiteConfig(entry.config_snapshot),
+  }));
+}
+
+export async function restorePlatformSettingsSnapshot(
+  historyId: string,
+  publishImmediately: boolean,
+  userId: string
+): Promise<PlatformSiteConfig> {
+  const supabase = requireSupabaseClient();
+  const { data, error } = await supabase.rpc("restore_platform_site_settings", {
+    p_history_id: historyId,
+    p_publish: publishImmediately,
+  });
+
+  if (error) throw new Error(error.message);
+
+  const restored = normalizePlatformSiteConfig(
+    (data as { config?: unknown } | null)?.config
+  );
+
+  await logAuditEvent({
+    action: "platform.settings_restored",
+    resourceType: "platform_site_settings",
+    resourceId: "1",
+    metadata: { historyId, publishImmediately, restoredBy: userId },
+  });
+
+  return restored;
 }
 
 export async function uploadPlatformBrandAsset(

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 144" width="640" height="144" role="img" aria-label="PRIOSIS PHARMA Logo">
+  <defs>
+    <linearGradient id="priosisLogoNavy" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1F3A"/>
+      <stop offset="100%" stop-color="#143662"/>
+    </linearGradient>
+    <linearGradient id="priosisLogoTeal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="120" height="120" rx="28" fill="url(#priosisLogoNavy)"/>
+  <rect x="17" y="17" width="110" height="110" rx="24" fill="none" stroke="#14B8A6" stroke-opacity="0.38" stroke-width="3"/>
+  <path d="M72 30 L106 43 V73 C106 94 91 109 72 115 C53 109 38 94 38 73 V43 Z" fill="#0F2D52" stroke="url(#priosisLogoTeal)" stroke-width="4"/>
+  <rect x="65" y="48" width="14" height="44" rx="4" fill="#FFFFFF"/>
+  <rect x="50" y="63" width="44" height="14" rx="4" fill="#FFFFFF"/>
+  <circle cx="96" cy="52" r="6.5" fill="url(#priosisLogoTeal)"/>
+  <text x="156" y="72" font-family="Inter, 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif" font-size="42" font-weight="800" letter-spacing="1.5" fill="#0B1F3A">PRIOSIS <tspan fill="#0D9488">PHARMA</tspan></text>
+  <text x="158" y="106" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="18" font-weight="600" letter-spacing="0.4" fill="#475569">Multi-Tenant Pharmacy Website &amp; Compliance SaaS</text>
+</svg>

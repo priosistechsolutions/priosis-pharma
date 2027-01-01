@@ -1,9 +1,10 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   Building2,
   ClipboardCheck,
+  Copy,
   CreditCard,
   ExternalLink,
   FileBadge,
@@ -22,6 +23,7 @@ import {
   Search,
   Settings,
   Settings2,
+  ShieldCheck,
   UserCheck,
   X,
 } from "lucide-react";
@@ -32,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConfigBanner } from "@/components/common/StatusBadge";
+import { ThemeToggle } from "@/components/common/ThemeToggle";
 import { cn } from "@/lib/cn";
 import { toast } from "sonner";
 
@@ -64,6 +67,7 @@ const OWNER_NAV_ITEMS: OwnerNavItem[] = [
     gbpManageOnly: true,
   },
   { to: "/portal/billing", label: "Subscription & Billing", icon: CreditCard, billingOwnOnly: true },
+  { to: "/portal/compliance-center", label: "Compliance Center", icon: ShieldCheck },
   { to: "/portal/licences", label: "Licence Details", icon: FileBadge },
   { to: "/portal/pharmacists", label: "Pharmacist Details", icon: UserCheck },
   { to: "/portal/compliance", label: "Compliance Records", icon: ClipboardCheck },
@@ -85,6 +89,20 @@ export function OwnerLayout() {
   const { profile, email, memberships, activePharmacyId, setActivePharmacyId } = useAuth();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   const activeMembership = memberships.find((m) => m.pharmacy_id === activePharmacyId) ?? memberships[0];
   const activePharmacy = activeMembership?.pharmacy;
@@ -117,9 +135,16 @@ export function OwnerLayout() {
   const sidebarContent = (
     <div className="flex h-full flex-col bg-navy-900 text-white">
       <div className="flex items-center justify-between border-b border-navy-700 px-5 py-4">
-        <div>
-          <p className="text-sm font-bold tracking-wide text-white">PRIOSIS PHARMA</p>
-          <p className="text-[11px] text-teal-100/80">Pharmacy Owner Portal</p>
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/favicon.svg"
+            alt="PRIOSIS PHARMA emblem"
+            className="h-8 w-8 shrink-0 rounded-lg"
+          />
+          <div>
+            <p className="text-sm font-bold tracking-wide text-white">PRIOSIS PHARMA</p>
+            <p className="text-[11px] text-teal-100/80">Pharmacy Owner Portal</p>
+          </div>
         </div>
         <button
           type="button"
@@ -149,11 +174,27 @@ export function OwnerLayout() {
             </SelectContent>
           </Select>
           {activePharmacy ? (
-            <div className="mt-2 flex items-center gap-2">
-              <Badge variant="teal" className="capitalize">
-                {activePharmacy.pharmacy_type}
-              </Badge>
-              <span className="text-[11px] text-slate-300">{activePharmacy.pharmacy_code}</span>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Badge variant="teal" className="capitalize">
+                  {activePharmacy.pharmacy_type}
+                </Badge>
+                <span className="font-mono text-[11px] text-slate-200">
+                  {activePharmacy.pharmacy_code}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Copy Pharmacy Account ID"
+                title="Copy Account ID"
+                onClick={() => {
+                  void navigator.clipboard.writeText(activePharmacy.pharmacy_code);
+                  toast.success(`Copied ${activePharmacy.pharmacy_code}`);
+                }}
+                className="rounded p-1 text-slate-300 hover:bg-navy-700 hover:text-white"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
             </div>
           ) : null}
         </div>
@@ -170,7 +211,7 @@ export function OwnerLayout() {
               onClick={() => setMobileMenuOpen(false)}
               className={({ isActive }) =>
                 cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                  "flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
                   isActive
                     ? "bg-teal-600 text-white shadow-sm"
                     : "text-slate-200 hover:bg-navy-800 hover:text-white"
@@ -209,47 +250,50 @@ export function OwnerLayout() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <div className="flex min-h-dvh-safe flex-col bg-background">
       <ConfigBanner />
       <div className="flex flex-1">
         <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
 
         {mobileMenuOpen ? (
-          <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Pharmacy Owner navigation drawer">
             <div
-              className="fixed inset-0 bg-navy-950/60"
+              className="fixed inset-0 bg-navy-950/60 backdrop-blur-[1px]"
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 w-72 max-w-[85vw]">{sidebarContent}</div>
+            <div className="relative z-10 w-72 max-w-[85vw] overscroll-contain pt-safe pb-safe">{sidebarContent}</div>
           </div>
         ) : null}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-16 items-center justify-between border-b border-border bg-white px-4 lg:px-8">
-            <div className="flex items-center gap-3">
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-card/95 px-3 backdrop-blur sm:px-4 lg:px-8">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <Button
                 variant="ghost"
                 size="icon"
-                className="lg:hidden"
+                className="min-h-[44px] min-w-[44px] shrink-0 lg:hidden"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Open navigation menu"
               >
                 <Menu className="h-5 w-5" />
               </Button>
-              <span className="text-sm font-semibold text-navy-900">
+              <span className="truncate text-sm font-semibold text-foreground">
                 {activePharmacy?.pharmacy_name ?? "Pharmacy Owner Workspace"}
               </span>
             </div>
-            {profile?.role === "super_admin" ? (
-              <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
-                Master Admin
-              </Button>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-2">
+              <ThemeToggle />
+              {profile?.role === "super_admin" ? (
+                <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
+                  Master Admin
+                </Button>
+              ) : null}
+            </div>
           </header>
 
-          <main className="flex-1 p-4 lg:p-8">
-            <div className="mx-auto max-w-7xl">
+          <main className="flex-1 p-3 pb-safe sm:p-4 lg:p-8">
+            <div className="mx-auto min-w-0 max-w-7xl">
               <Outlet />
             </div>
           </main>

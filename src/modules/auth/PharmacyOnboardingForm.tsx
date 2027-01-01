@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { Store, Hospital, ArrowRight } from "lucide-react";
+import { Store, Hospital, ArrowRight, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
+import { checkOnboardingSlugAvailability } from "@/services/billingService";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -62,6 +63,11 @@ export function PharmacyOnboardingForm({
   >({});
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [slugStatus, setSlugStatus] = useState<{
+    checking: boolean;
+    available?: boolean;
+    message?: string;
+  }>({ checking: false });
 
   function updateField<K extends keyof FormValues>(
     field: K,
@@ -77,7 +83,33 @@ export function PharmacyOnboardingForm({
       [field]: undefined,
     }));
 
+    if (field === "slug") {
+      setSlugStatus({ checking: false });
+    }
+
     setFormError(null);
+  }
+
+  async function handleCheckSlug() {
+    const candidate = values.slug.trim().toLowerCase();
+    if (!candidate) return;
+    setSlugStatus({ checking: true });
+    try {
+      const result = await checkOnboardingSlugAvailability(candidate);
+      setSlugStatus({
+        checking: false,
+        available: result.available,
+        message: result.available
+          ? `Slug "/site/${result.slug ?? candidate}" is available.`
+          : result.message ||
+            "This website slug is already in use or invalid. Choose another unique slug.",
+      });
+    } catch {
+      setSlugStatus({
+        checking: false,
+        message: "Slug availability will be checked on activation.",
+      });
+    }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -186,9 +218,47 @@ export function PharmacyOnboardingForm({
               )}
 
               {field.name === "slug" && (
-                <p className="text-xs text-muted-foreground">
-                  Availability will be verified before activation.
-                </p>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      Hosted URL preview: <span className="font-mono">/site/{values.slug || "your-pharmacy"}</span>
+                    </p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs text-teal-700"
+                      disabled={slugStatus.checking || !values.slug.trim()}
+                      onClick={() => void handleCheckSlug()}
+                    >
+                      {slugStatus.checking ? (
+                        <>
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" /> Checking...
+                        </>
+                      ) : (
+                        "Check availability"
+                      )}
+                    </Button>
+                  </div>
+                  {slugStatus.message && (
+                    <p
+                      className={`flex items-center gap-1 text-xs ${
+                        slugStatus.available
+                          ? "text-emerald-700"
+                          : slugStatus.available === false
+                            ? "text-red-600"
+                            : "text-muted-foreground"
+                      }`}
+                    >
+                      {slugStatus.available ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : slugStatus.available === false ? (
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      ) : null}
+                      {slugStatus.message}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           );
@@ -212,13 +282,13 @@ export function PharmacyOnboardingForm({
 
       <div className="flex justify-end border-t border-border pt-4">
         <Button type="submit" className="w-full gap-2 sm:w-auto">
-          Continue to Membership Plans
+          Continue to Membership Plans & 7-Day Trial
           <ArrowRight className="h-4 w-4" />
         </Button>
       </div>
 
       <p className="text-center text-xs text-muted-foreground">
-        Submitting these details does not create or activate a pharmacy.
+        Multiple pharmacies may share the same business name. Every pharmacy receives its own permanent PRX account ID and unique website slug.
       </p>
     </form>
   );

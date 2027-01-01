@@ -30,6 +30,12 @@ import type {
   SubscriptionStatus,
 } from "@/types/database";
 import { formatDateTime } from "@/utils/formatting";
+import {
+  ManualPaymentAndLifecyclePanel,
+  MasterEntitlementSettingsPanel,
+  MasterPharmacyEnquiriesManager,
+} from "@/modules/billing/MasterManualMembershipTools";
+import type { PharmacyMembershipEnquiryRecord } from "@/services/billingService";
 import { InvoiceModal } from "@/modules/billing/InvoiceModal";
 import { PageHeader, StatCard } from "@/components/common/StatCard";
 import { DashboardLoadingSkeleton, EmptyState, ErrorState } from "@/components/common/States";
@@ -123,6 +129,8 @@ export function MasterBillingDashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   // Filters
+  const [activeTab, setActiveTab] = useState("subscriptions");
+  const [preselectedEnquiry, setPreselectedEnquiry] = useState<PharmacyMembershipEnquiryRecord | null>(null);
   const [search, setSearch] = useState("");
   const [orgFilter, setOrgFilter] = useState("all");
   const [planFilter, setPlanFilter] = useState("all");
@@ -393,6 +401,11 @@ export function MasterBillingDashboardPage() {
         return (
           pharmacy.pharmacy_name.toLowerCase().includes(term) ||
           pharmacy.pharmacy_code.toLowerCase().includes(term) ||
+          pharmacy.email.toLowerCase().includes(term) ||
+          (pharmacy.owner_name ?? "").toLowerCase().includes(term) ||
+          (pharmacy.phone ?? "").toLowerCase().includes(term) ||
+          (pharmacy.city ?? "").toLowerCase().includes(term) ||
+          (pharmacy.slug ?? "").toLowerCase().includes(term) ||
           (plan?.name ?? "").toLowerCase().includes(term)
         );
       });
@@ -475,6 +488,41 @@ export function MasterBillingDashboardPage() {
         />
       </div>
 
+      {/* Super Admin Membership Lifecycle KPI Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-[11px] font-medium text-muted-foreground">Active Free Trials</p>
+          <p className="mt-1 text-xl font-bold text-teal-700">
+            {overview.metrics.activeFreeTrials ?? overview.metrics.trialSubscriptions}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-[11px] font-medium text-muted-foreground">Paid Plans (1M / 6M / 12M)</p>
+          <p className="mt-1 text-xl font-bold">
+            {overview.metrics.monthlyMembers ?? 0} / {overview.metrics.sixMonthMembers ?? 0} /{" "}
+            {overview.metrics.yearlyMembers ?? 0}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-[11px] font-medium text-muted-foreground">Complimentary (Excluded Revenue)</p>
+          <p className="mt-1 text-xl font-bold text-indigo-700 dark:text-indigo-400">
+            {overview.metrics.complimentaryAccounts ?? 0}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-[11px] font-medium text-muted-foreground">Pending Enquiries / Expiring 7d</p>
+          <p className="mt-1 text-xl font-bold text-amber-700 dark:text-amber-400">
+            {overview.metrics.pendingEnquiries ?? 0} / {overview.metrics.upcomingExpirations ?? 0}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-[11px] font-medium text-muted-foreground">Trial-to-Paid Conversion</p>
+          <p className="mt-1 text-xl font-bold">
+            {overview.metrics.trialToPaidConversionPercent ?? 0}%
+          </p>
+        </div>
+      </div>
+
       {/* Plan Counts Summary */}
       <div className="flex flex-wrap gap-2">
         {overview.planCounts.map((pc) => (
@@ -484,17 +532,25 @@ export function MasterBillingDashboardPage() {
         ))}
       </div>
 
-      <Tabs defaultValue="subscriptions" className="w-full">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="flex h-auto flex-wrap">
           <TabsTrigger value="subscriptions">Pharmacy Subscriptions</TabsTrigger>
+          <TabsTrigger value="manual-activation">Manual Verification &amp; Expiry</TabsTrigger>
+          <TabsTrigger value="whatsapp-enquiries">
+            WhatsApp Enquiries ({(overview.pharmacyEnquiries ?? []).length})
+          </TabsTrigger>
+          <TabsTrigger value="entitlements">Entitlements &amp; Expiry Policy</TabsTrigger>
           <TabsTrigger value="plans">Plans ({overview.plans.length})</TabsTrigger>
           <TabsTrigger value="transactions">
             Transactions &amp; Refunds ({overview.transactions.length})
           </TabsTrigger>
           <TabsTrigger value="invoices">Invoices ({overview.invoices.length})</TabsTrigger>
+          <TabsTrigger value="status-history">
+            Status History ({(overview.statusHistory ?? []).length})
+          </TabsTrigger>
           <TabsTrigger value="settings">Tax &amp; Grace Settings</TabsTrigger>
           <TabsTrigger value="membership-enquiries">
-            Membership Enquiries
+            Legacy Onboarding Enquiries
           </TabsTrigger>
         </TabsList>
 
@@ -886,6 +942,86 @@ export function MasterBillingDashboardPage() {
             </CardContent>
           </Card>
         </TabsContent>
+        <TabsContent value="manual-activation" className="pt-4">
+          <ManualPaymentAndLifecyclePanel
+            key={preselectedEnquiry?.id ?? "default"}
+            overview={overview}
+            preselectedEnquiry={preselectedEnquiry}
+            onClearPreselectedEnquiry={() => setPreselectedEnquiry(null)}
+            onUpdated={loadData}
+          />
+        </TabsContent>
+
+        <TabsContent value="whatsapp-enquiries" className="pt-4">
+          <MasterPharmacyEnquiriesManager
+            overview={overview}
+            onStartManualVerify={(enq) => {
+              setPreselectedEnquiry(enq);
+              setActiveTab("manual-activation");
+            }}
+            onUpdated={loadData}
+          />
+        </TabsContent>
+
+        <TabsContent value="entitlements" className="pt-4">
+          <MasterEntitlementSettingsPanel
+            billingSettings={overview.billingSettings}
+            onUpdated={loadData}
+          />
+        </TabsContent>
+
+        <TabsContent value="status-history" className="pt-4">
+          <Card>
+            <CardContent className="pt-6">
+              {(overview.statusHistory ?? []).length === 0 ? (
+                <EmptyState
+                  title="No Status Transitions Recorded Yet"
+                  description="All trial activations, manual verifications, extensions, complimentary grants, and suspensions appear here."
+                />
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Pharmacy</TableHead>
+                      <TableHead>Action &amp; Transition</TableHead>
+                      <TableHead>Expiry Change</TableHead>
+                      <TableHead>Reason &amp; Timestamp</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(overview.statusHistory ?? []).map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="text-xs font-medium">
+                          {pharmacyNameMap.get(item.pharmacy_id) ?? item.pharmacy_id}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant="outline" className="mb-1">
+                            {item.action_type.replace("_", " ")}
+                          </Badge>
+                          <p className="text-muted-foreground">
+                            {item.old_status ?? "none"} →{" "}
+                            <span className="font-semibold text-foreground">{item.new_status}</span>
+                          </p>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {item.old_expires_at ? item.old_expires_at.slice(0, 10) : "—"} →{" "}
+                          {item.new_expires_at ? item.new_expires_at.slice(0, 10) : "—"}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <p>{item.reason}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {formatDateTime(item.created_at)}
+                          </p>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
         <TabsContent value="membership-enquiries" className="pt-4">
           <MasterMembershipEnquiriesTab
             plans={overview.plans}

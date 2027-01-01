@@ -34,6 +34,24 @@ export type VerificationStatus =
   | "platform_verified"
   | "rejected";
 
+export type ComplianceReviewStatus =
+  | "not_submitted"
+  | "incomplete"
+  | "submitted"
+  | "under_internal_review"
+  | "correction_required"
+  | "internally_reviewed"
+  | "rejected"
+  | "external_verification_pending";
+
+export type LicenseValidityMode = "perpetual_5yr_retention" | "fixed_expiry";
+
+export type PharmacyLegalPolicyType =
+  | "privacy_notice"
+  | "website_terms"
+  | "medical_disclaimer"
+  | "grievance_disclosure";
+
 export type SubscriptionStatus =
   | "trialing"
   | "active"
@@ -113,9 +131,17 @@ export interface Pharmacy {
   is_main_branch: boolean;
   require_publish_approval: boolean;
   platform_verification_status: VerificationStatus;
+  compliance_review_status?: ComplianceReviewStatus;
+  compliance_review_notes?: string | null;
+  compliance_reviewed_by?: string | null;
+  compliance_reviewed_at?: string | null;
+  compliance_publishing_restricted?: boolean;
+  compliance_restriction_reason?: string | null;
   regulatory_disclaimer: string;
   compliance_module_config: ComplianceModuleConfig;
   created_by: string | null;
+  trial_consumed_at?: string | null;
+  trial_consumed_by?: string | null;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
@@ -226,6 +252,7 @@ export type WebsiteSectionType =
   | "about"
   | "pharmacy_details"
   | "services"
+  | "gallery"
   | "licence_info"
   | "pharmacist_info"
   | "compliance_info"
@@ -233,12 +260,28 @@ export type WebsiteSectionType =
   | "location"
   | "footer";
 
+export interface WebsiteGalleryItem {
+  imageUrl: string;
+  caption?: string;
+  altText?: string;
+}
+
+export interface PharmacySocialLinks {
+  website?: string;
+  instagram?: string;
+  facebook?: string;
+  linkedin?: string;
+  x?: string;
+  youtube?: string;
+}
+
 export interface WebsiteBrandingConfig {
   designPreset: string;
   businessName: string;
   tagline: string;
   logoUrl: string | null;
   faviconUrl: string | null;
+  ogImageUrl?: string | null;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -253,6 +296,31 @@ export interface WebsiteBrandingConfig {
   showContactInHeader: boolean;
   ctaLabel: string;
   copyrightText: string;
+  openingHours?: string;
+  socialLinks?: PharmacySocialLinks;
+  whatsappNumber?: string;
+  whatsappPrefillText?: string;
+  showWhatsappCta?: boolean;
+  animationPreset?: "none" | "subtle" | "elevated";
+  removePlatformBranding?: boolean;
+  templateCategory?: string;
+  headerLayout?: "split" | "centered" | "stacked" | "minimal" | "utility-bar";
+  heroStyle?:
+    | "gradient-banner"
+    | "clinical-split"
+    | "editorial"
+    | "compact-card"
+    | "dark-slate"
+    | "botanical"
+    | "framed";
+  cardStyle?: "bordered" | "elevated" | "flat-tint" | "left-accent";
+  borderRadiusScale?: "sharp" | "medium" | "rounded" | "pill";
+  sectionSpacing?: "compact" | "balanced" | "spacious";
+  servicesLayout?: "grid-4" | "grid-3" | "grid-2" | "list-cards";
+  galleryLayout?: "grid-3" | "grid-2" | "strip";
+  emergencyPhone?: string;
+  prescriptionGuidance?: string;
+  showComplianceBadge?: boolean;
 }
 
 export interface WebsiteSectionContent {
@@ -264,6 +332,7 @@ export interface WebsiteSectionContent {
   ctaPath?: string;
   badgeText?: string;
   highlights?: string[];
+  galleryItems?: WebsiteGalleryItem[];
   hoursSummary?: string;
   mapEmbedNote?: string;
   [key: string]: unknown;
@@ -283,10 +352,34 @@ export interface WebsiteTemplate {
   code: string;
   name: string;
   description: string | null;
+  category?: string;
+  layout_variant?: string;
+  available_in_trial?: boolean;
+  available_in_premium?: boolean;
+  is_featured?: boolean;
+  is_default?: boolean;
+  is_retired?: boolean;
+  sort_order?: number;
   supported_pharmacy_types: PharmacyType[];
   default_branding: Partial<WebsiteBrandingConfig>;
   default_sections: WebsiteSectionConfig[];
   is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PharmacyLegalPolicy {
+  id: string;
+  pharmacy_id: string;
+  policy_type: PharmacyLegalPolicyType;
+  title: string;
+  version: string;
+  document_content: string;
+  status: "draft" | "published" | "retired";
+  review_acknowledged: boolean;
+  effective_date: string | null;
+  updated_by: string | null;
+  published_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -466,12 +559,18 @@ export interface PharmacyLicense {
   holder_name: string;
   valid_from: string | null;
   valid_until: string | null;
+  validity_mode?: LicenseValidityMode;
+  form_number?: string | null;
+  retention_fee_due_date?: string | null;
+  last_retention_paid_at?: string | null;
+  authority_portal_reference?: string | null;
   license_status: LicenseStatus;
   supporting_document_id: string | null;
   renewal_reference: string | null;
   renewal_submitted_at: string | null;
   publication_status: PublicationStatus;
   verification_status: VerificationStatus;
+  platform_review_status?: ComplianceReviewStatus;
   is_public: boolean;
   notes: string | null;
   review_notes: string | null;
@@ -488,6 +587,7 @@ export interface Pharmacist {
   full_name: string;
   registration_number: string;
   registration_council: string;
+  council_state?: string | null;
   qualification: string | null;
   role_title: string;
   is_in_charge: boolean;
@@ -499,6 +599,7 @@ export interface Pharmacist {
   supporting_document_id: string | null;
   publication_status: PublicationStatus;
   verification_status: VerificationStatus;
+  platform_review_status?: ComplianceReviewStatus;
   is_public: boolean;
   review_notes: string | null;
   archived_at: string | null;
@@ -598,6 +699,8 @@ export interface DocumentRecord {
   mime_type: string;
   file_size_bytes: number;
   is_public: boolean;
+  replaces_document_id?: string | null;
+  retention_until?: string | null;
   verification_status: VerificationStatus;
   review_notes: string | null;
   uploaded_by: string | null;
@@ -853,6 +956,31 @@ export interface PlanFeatureFlags {
   seoAuditEngine: boolean;
   hospitalPricing: boolean;
   prioritySupport: boolean;
+  advancedWebsiteBuilder?: boolean;
+  advancedAnimations?: boolean;
+  removePlatformBranding?: boolean;
+  staffManagement?: boolean;
+  advancedAnalytics?: boolean;
+}
+
+export interface FeatureEntitlementMatrix {
+  pharmacyDashboard: boolean;
+  businessProfile: boolean;
+  basicWebsiteBuilder: boolean;
+  basicTemplatesOnly: boolean;
+  limitedCustomization: boolean;
+  websitePreview: boolean;
+  basicHostedPublishing: boolean;
+  premiumTemplates: boolean;
+  advancedCustomization: boolean;
+  advancedAnimations: boolean;
+  customDomains: boolean;
+  advancedSeo: boolean;
+  googleSearchConsole: boolean;
+  googleBusinessProfile: boolean;
+  staffManagement: boolean;
+  advancedAnalytics: boolean;
+  removePlatformBranding: boolean;
 }
 
 export interface SubscriptionPlan {
@@ -861,7 +989,10 @@ export interface SubscriptionPlan {
   name: string;
   description: string | null;
   monthly_price_inr: number;
+  half_yearly_price_inr?: number | null;
   annual_price_inr: number;
+  half_yearly_discount_percent?: number;
+  annual_discount_percent?: number;
   trial_days: number;
   max_custom_domains: number;
   max_staff_members: number;
@@ -874,6 +1005,7 @@ export interface SubscriptionPlan {
   sort_order: number;
   features: string[];
   is_active: boolean;
+  is_legacy?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -883,8 +1015,9 @@ export interface Subscription {
   pharmacy_id: string;
   plan_id: string;
   status: SubscriptionStatus;
-  billing_cycle: "monthly" | "annual";
+  billing_cycle: "monthly" | "half_yearly" | "yearly" | "annual";
   start_date: string;
+  trial_started_at?: string | null;
   trial_ends_at: string | null;
   current_period_start: string | null;
   current_period_end: string | null;
@@ -899,11 +1032,21 @@ export interface Subscription {
   last_payment_at: string | null;
   pending_plan_id: string | null;
   is_current: boolean;
+  is_complimentary?: boolean;
+  complimentary_reason?: string | null;
+  activated_by?: string | null;
+  activation_source?: "trial" | "manual_payment" | "complimentary" | "admin_override" | "gateway" | "legacy";
+  last_manual_utr?: string | null;
   billing_history: Array<Record<string, unknown>>;
   notes: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export type ExpiredPublicSiteMode =
+  | "keep_live_read_only"
+  | "show_expired_notice"
+  | "take_offline";
 
 export interface BillingSettings {
   id: string;
@@ -918,6 +1061,14 @@ export interface BillingSettings {
   seller_address: string | null;
   invoice_prefix: string;
   notes: string | null;
+  razorpay_active?: boolean;
+  manual_upi_id?: string | null;
+  manual_payment_instructions?: string | null;
+  trial_entitlements?: FeatureEntitlementMatrix;
+  premium_entitlements?: FeatureEntitlementMatrix;
+  expired_public_site_mode?: ExpiredPublicSiteMode;
+  expired_allow_editing?: boolean;
+  tax_configuration_status?: "unresolved_pending_advisor_review" | "disabled_exempt" | "configured_gst";
   created_at: string;
   updated_at: string;
 }
@@ -927,8 +1078,13 @@ export interface PaymentTransaction {
   pharmacy_id: string;
   subscription_id: string | null;
   plan_id: string | null;
-  billing_cycle: "monthly" | "annual";
+  billing_cycle: "monthly" | "half_yearly" | "yearly" | "annual";
   provider: string;
+  payment_method?: "upi" | "qr" | "bank_transfer" | "cash" | "razorpay" | "other";
+  utr_reference?: string | null;
+  verified_by?: string | null;
+  admin_notes?: string | null;
+  enquiry_id?: string | null;
   provider_order_id: string | null;
   provider_payment_id: string | null;
   provider_refund_id: string | null;
@@ -963,7 +1119,7 @@ export interface BillingInvoice {
   subscription_id: string | null;
   transaction_id: string | null;
   plan_name: string;
-  billing_cycle: "monthly" | "annual";
+  billing_cycle: "monthly" | "half_yearly" | "yearly" | "annual";
   period_start: string;
   period_end: string;
   invoice_date: string;
@@ -984,6 +1140,33 @@ export interface BillingInvoice {
   updated_at: string;
 }
 
+export interface MembershipStatusHistoryEntry {
+  id: string;
+  pharmacy_id: string;
+  subscription_id: string | null;
+  old_status: string | null;
+  new_status: string;
+  old_expires_at: string | null;
+  new_expires_at: string | null;
+  billing_duration: string | null;
+  action_type:
+    | "trial_started"
+    | "trial_extended"
+    | "manual_activated"
+    | "renewed"
+    | "expiry_adjusted"
+    | "complimentary_granted"
+    | "suspended"
+    | "reactivated"
+    | "canceled"
+    | "expired"
+    | "admin_assigned";
+  actor_user_id: string | null;
+  reason: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface SubscriptionEventNotification {
   id: string;
   pharmacy_id: string;
@@ -991,6 +1174,7 @@ export interface SubscriptionEventNotification {
   event_type:
     | "trial_started"
     | "trial_ending"
+    | "trial_extended"
     | "upcoming_renewal"
     | "payment_succeeded"
     | "payment_failed"
@@ -1001,7 +1185,12 @@ export interface SubscriptionEventNotification {
     | "subscription_expired"
     | "refund_recorded"
     | "subscription_renewed"
-    | "grace_period_started";
+    | "grace_period_started"
+    | "complimentary_granted"
+    | "expiry_adjusted"
+    | "account_suspended"
+    | "account_reactivated"
+    | "enquiry_created";
   title: string;
   message: string;
   severity: "info" | "success" | "warning" | "error";

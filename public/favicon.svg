@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PRIOSIS PHARMA">
+  <defs>
+    <linearGradient id="priosisNavy" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1F3A"/>
+      <stop offset="100%" stop-color="#143662"/>
+    </linearGradient>
+    <linearGradient id="priosisTeal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#priosisNavy)"/>
+  <rect x="40" y="40" width="432" height="432" rx="94" fill="none" stroke="#14B8A6" stroke-opacity="0.35" stroke-width="10"/>
+  <path d="M256 96 L388 144 V258 C388 340 328 398 256 420 C184 398 124 340 124 258 V144 Z" fill="#0F2D52" stroke="url(#priosisTeal)" stroke-width="14"/>
+  <rect x="230" y="164" width="52" height="164" rx="14" fill="#FFFFFF"/>
+  <rect x="174" y="220" width="164" height="52" rx="14" fill="#FFFFFF"/>
+  <circle cx="348" cy="176" r="24" fill="url(#priosisTeal)"/>
+</svg>

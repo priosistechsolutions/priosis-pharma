@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Palette, Upload } from "lucide-react";
+import { Link } from "react-router-dom";
+import { MessageCircle, Palette, Sparkles, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { canManagePharmacy } from "@/lib/rbac";
+import { getOwnerBillingBundle } from "@/services/billingService";
+import type { EvaluatedMembershipEntitlements } from "@/lib/billingValidation";
 import {
   extractBrandingFromSettings,
   getWebsiteBuilderBundle,
@@ -34,10 +37,11 @@ export function BrandingEditorPage() {
 
   const [bundle, setBundle] = useState<WebsiteBuilderBundle | null>(null);
   const [form, setForm] = useState<WebsiteBrandingConfig | null>(null);
+  const [entitlements, setEntitlements] = useState<EvaluatedMembershipEntitlements | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [uploadingKind, setUploadingKind] = useState<"logo" | "favicon" | null>(null);
+  const [uploadingKind, setUploadingKind] = useState<"logo" | "favicon" | "og_image" | null>(null);
 
   const loadBundle = useCallback(async () => {
     if (!targetPharmacyId) {
@@ -47,9 +51,13 @@ export function BrandingEditorPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await getWebsiteBuilderBundle(targetPharmacyId);
+      const [data, billingData] = await Promise.all([
+        getWebsiteBuilderBundle(targetPharmacyId),
+        getOwnerBillingBundle(targetPharmacyId).catch(() => null),
+      ]);
       setBundle(data);
       setForm(extractBrandingFromSettings(data.settings, data.pharmacy, "draft"));
+      setEntitlements(billingData?.entitlements ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load branding configuration.");
     } finally {
@@ -83,14 +91,23 @@ export function BrandingEditorPage() {
     );
   }
 
-  const canEdit = canManagePharmacy(
+  const canEditRole = canManagePharmacy(
     profile,
     memberships,
     bundle.pharmacy.id,
     bundle.pharmacy.organization_id
   );
+  const canEdit = canEditRole && (entitlements ? entitlements.canEditWebsite : true);
+  const allowPremiumTemplates = entitlements ? entitlements.entitlements.premiumTemplates : true;
+  const allowAdvancedCustomization = entitlements ? entitlements.entitlements.advancedCustomization : true;
+  const allowAnimations = entitlements ? entitlements.entitlements.advancedAnimations : true;
+  const allowBrandingRemoval = entitlements ? entitlements.entitlements.removePlatformBranding : true;
 
   const handleApplyPreset = (presetCode: string) => {
+    if (!allowPremiumTemplates && presetCode !== "clinical-modern") {
+      toast.info("Upgrade to PRIOSIS Premium Membership to unlock additional website templates.");
+      return;
+    }
     const preset = getPresetByCode(presetCode);
     setForm((prev) =>
       prev
@@ -104,7 +121,7 @@ export function BrandingEditorPage() {
   };
 
   const handleUploadAsset = async (
-    kind: "logo" | "favicon",
+    kind: "logo" | "favicon" | "og_image",
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = event.target.files?.[0];
@@ -120,10 +137,13 @@ export function BrandingEditorPage() {
               ...prev,
               logoUrl: kind === "logo" ? media.public_url : prev.logoUrl,
               faviconUrl: kind === "favicon" ? media.public_url : prev.faviconUrl,
+              ogImageUrl: kind === "og_image" ? media.public_url : prev.ogImageUrl,
             }
           : prev
       );
-      toast.success(`${kind === "logo" ? "Logo" : "Favicon"} uploaded to public branding storage.`);
+      toast.success(
+        `${kind === "logo" ? "Logo" : kind === "favicon" ? "Favicon" : "Open Graph image"} uploaded to public branding storage.`
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Asset upload failed.");
     } finally {
@@ -174,13 +194,24 @@ export function BrandingEditorPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {DESIGN_PRESETS.map((preset) => (
-                    <SelectItem key={preset.code} value={preset.code}>
-                      {preset.name}
-                    </SelectItem>
-                  ))}
+                  {DESIGN_PRESETS.map((preset) => {
+                    const locked = !allowPremiumTemplates && preset.code !== "clinical-modern";
+                    return (
+                      <SelectItem key={preset.code} value={preset.code} disabled={locked}>
+                        {preset.name} {locked ? "(Premium)" : ""}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
+              {!allowPremiumTemplates && (
+                <p className="text-xs text-amber-700">
+                  Trial accounts use Clinical Modern.{" "}
+                  <Link to="/portal/billing" className="underline font-medium">
+                    Upgrade to unlock all templates →
+                  </Link>
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -264,6 +295,77 @@ export function BrandingEditorPage() {
                   />
                 </label>
               ) : null}
+            </div>
+
+            <div className="space-y-3 sm:col-span-2 border-t pt-4">
+              <Label htmlFor="pharmacy-og-url">Pharmacy Social Sharing / Open Graph Image URL (1200×630)</Label>
+              <Input
+                id="pharmacy-og-url"
+                value={form.ogImageUrl ?? ""}
+                onChange={(e) => setForm({ ...form, ogImageUrl: e.target.value || null })}
+                placeholder="https://... (defaults to pharmacy logo if omitted)"
+                disabled={!canEdit}
+              />
+              {canEdit ? (
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-white px-3 py-2 text-xs font-medium hover:bg-muted/50">
+                  <Upload className="h-3.5 w-3.5 text-teal-600" />
+                  <span>
+                    {uploadingKind === "og_image" ? "Uploading Social Image..." : "Upload Social OG Image"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="sr-only"
+                    onChange={(e) => void handleUploadAsset("og_image", e)}
+                    disabled={uploadingKind !== null}
+                  />
+                </label>
+              ) : null}
+            </div>
+
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="pharmacy-opening-hours">Public Opening Hours (Optional Structured Summary)</Label>
+              <Input
+                id="pharmacy-opening-hours"
+                value={form.openingHours ?? ""}
+                onChange={(e) => setForm({ ...form, openingHours: e.target.value })}
+                placeholder="e.g. Mo-Sa 09:00-21:00"
+                disabled={!canEdit}
+              />
+            </div>
+
+            <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3 border-t pt-4">
+              {(
+                [
+                  ["instagram", "Instagram URL"],
+                  ["facebook", "Facebook URL"],
+                  ["linkedin", "LinkedIn URL"],
+                  ["x", "X / Twitter URL"],
+                  ["youtube", "YouTube URL"],
+                  ["website", "Additional Public Profile URL"],
+                ] as const
+              ).map(([socKey, socLabel]) => (
+                <div key={socKey} className="space-y-1">
+                  <Label htmlFor={`pharm-soc-${socKey}`} className="text-xs">
+                    {socLabel}
+                  </Label>
+                  <Input
+                    id={`pharm-soc-${socKey}`}
+                    value={form.socialLinks?.[socKey] ?? ""}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        socialLinks: {
+                          ...(form.socialLinks ?? {}),
+                          [socKey]: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="https://..."
+                    disabled={!canEdit}
+                  />
+                </div>
+              ))}
             </div>
           </CardContent>
         </Card>
@@ -458,6 +560,114 @@ export function BrandingEditorPage() {
                 checked={form.showContactInHeader}
                 onCheckedChange={(checked) => setForm({ ...form, showContactInHeader: checked })}
                 disabled={!canEdit}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Pharmacy-Specific WhatsApp, Animations & Branding Removal (Website Builder 2.0) */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <MessageCircle className="h-4 w-4 text-emerald-600" />
+                  Pharmacy WhatsApp Integration &amp; Motion Preferences
+                </CardTitle>
+                <CardDescription>
+                  Visitors message your pharmacy&apos;s own WhatsApp number directly (completely separate from PRIOSIS platform numbers).
+                </CardDescription>
+              </div>
+              {(!allowAnimations || !allowAdvancedCustomization) && (
+                <Link
+                  to="/portal/billing"
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-900"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Premium Controls
+                </Link>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-md border p-3 sm:col-span-2">
+              <div>
+                <Label htmlFor="show-wa-cta" className="text-sm">
+                  Show Pharmacy WhatsApp Chat Button on Public Website
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Displays a floating WhatsApp inquiry button pointing strictly to your pharmacy WhatsApp below.
+                </p>
+              </div>
+              <Switch
+                id="show-wa-cta"
+                checked={Boolean(form.showWhatsappCta)}
+                onCheckedChange={(checked) => setForm({ ...form, showWhatsappCta: checked })}
+                disabled={!canEdit}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="pharmacy-wa-number">Pharmacy WhatsApp Number (E.164)</Label>
+              <Input
+                id="pharmacy-wa-number"
+                placeholder="+919820012345"
+                value={form.whatsappNumber ?? ""}
+                onChange={(e) => setForm({ ...form, whatsappNumber: e.target.value })}
+                disabled={!canEdit}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="pharmacy-wa-prefill">Pre-filled Visitor Greeting</Label>
+              <Input
+                id="pharmacy-wa-prefill"
+                placeholder="Hello, I would like to enquire about medicine availability..."
+                value={form.whatsappPrefillText ?? ""}
+                onChange={(e) => setForm({ ...form, whatsappPrefillText: e.target.value })}
+                disabled={!canEdit}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="animation-preset">Section Animation Style</Label>
+              <Select
+                value={form.animationPreset ?? "subtle"}
+                onValueChange={(v) =>
+                  setForm({
+                    ...form,
+                    animationPreset: v as "none" | "subtle" | "elevated",
+                  })
+                }
+                disabled={!canEdit || !allowAnimations}
+              >
+                <SelectTrigger id="animation-preset">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None (Static)</SelectItem>
+                  <SelectItem value="subtle">Subtle Medical Fade</SelectItem>
+                  <SelectItem value="elevated">Elevated Interactive Motion</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex items-center justify-between rounded-md border p-3">
+              <div>
+                <Label htmlFor="remove-platform-credit" className="text-sm">
+                  White-Label Footer Mode (Premium)
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Excludes any optional platform attribution footer note.
+                </p>
+              </div>
+              <Switch
+                id="remove-platform-credit"
+                checked={Boolean(form.removePlatformBranding)}
+                onCheckedChange={(checked) =>
+                  setForm({ ...form, removePlatformBranding: checked })
+                }
+                disabled={!canEdit || !allowBrandingRemoval}
               />
             </div>
           </CardContent>

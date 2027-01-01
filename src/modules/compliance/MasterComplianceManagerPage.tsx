@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
+import { COMPLIANCE_REVIEW_STATUS_META } from "@/lib/regulatoryKnowledge";
 import {
   Activity,
   AlertTriangle,
@@ -25,6 +27,7 @@ import { listOrganizations } from "@/services/organizationService";
 import type {
   ComplianceCategory,
   ComplianceRequirementDefinition,
+  ComplianceReviewStatus,
   Organization,
   PharmacyType,
 } from "@/types/database";
@@ -60,6 +63,7 @@ const PAGE_SIZE = 15;
 
 export function MasterComplianceManagerPage() {
   const { userId } = useAuth();
+  const isMobile = useIsMobileViewport();
   const [bundle, setBundle] = useState<MasterComplianceDashboardBundle | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [templates, setTemplates] = useState<ComplianceRequirementDefinition[]>([]);
@@ -67,6 +71,7 @@ export function MasterComplianceManagerPage() {
   const [pharmacyType, setPharmacyType] = useState<PharmacyType | "all">("all");
   const [organizationId, setOrganizationId] = useState("all");
   const [stateFilter, setStateFilter] = useState("all");
+  const [reviewStatusFilter, setReviewStatusFilter] = useState<ComplianceReviewStatus | "all">("all");
   const [complianceFilter, setComplianceFilter] = useState<
     "all" | "expiring" | "expired" | "missing_info" | "pending_docs" | "compliant"
   >("all");
@@ -94,6 +99,7 @@ export function MasterComplianceManagerPage() {
           organizationId,
           state: stateFilter,
           complianceFilter,
+          reviewStatus: reviewStatusFilter,
           page,
           pageSize: PAGE_SIZE,
         }),
@@ -108,7 +114,7 @@ export function MasterComplianceManagerPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [search, pharmacyType, organizationId, stateFilter, complianceFilter, page]);
+  }, [search, pharmacyType, organizationId, stateFilter, complianceFilter, reviewStatusFilter, page]);
 
   useEffect(() => {
     void loadData();
@@ -191,7 +197,7 @@ export function MasterComplianceManagerPage() {
                 <Input
                   aria-label="Search compliance pharmacies"
                   className="pl-9"
-                  placeholder="Search pharmacy name, code, city, or state..."
+                  placeholder="Search pharmacy name, PRX-XXXXXXXX code, licence #, city, or state..."
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
@@ -278,6 +284,28 @@ export function MasterComplianceManagerPage() {
                   ))}
                 </SelectContent>
               </Select>
+
+              <Select
+                value={reviewStatusFilter}
+                onValueChange={(v) => {
+                  setReviewStatusFilter(v as ComplianceReviewStatus | "all");
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger aria-label="Filter internal review status" className="lg:col-span-3">
+                  <SelectValue placeholder="Internal Review Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Internal Review Statuses</SelectItem>
+                  {(Object.keys(COMPLIANCE_REVIEW_STATUS_META) as ComplianceReviewStatus[]).map(
+                    (statusKey) => (
+                      <SelectItem key={statusKey} value={statusKey}>
+                        {COMPLIANCE_REVIEW_STATUS_META[statusKey].label}
+                      </SelectItem>
+                    )
+                  )}
+                </SelectContent>
+              </Select>
             </CardContent>
           </Card>
 
@@ -290,57 +318,119 @@ export function MasterComplianceManagerPage() {
           ) : (
             <Card>
               <CardContent className="p-0">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Pharmacy</TableHead>
-                      <TableHead>Licences</TableHead>
-                      <TableHead>Pharmacists</TableHead>
-                      <TableHead>Records</TableHead>
-                      <TableHead>Pending Docs</TableHead>
-                      <TableHead className="text-right">Review</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(bundle?.rows ?? []).map((row) => (
-                      <TableRow key={row.pharmacy.id}>
-                        <TableCell>
-                          <div className="font-medium text-navy-900">
-                            {row.pharmacy.pharmacy_name}
-                          </div>
-                          <div className="text-xs text-muted-foreground capitalize">
-                            {row.pharmacy.pharmacy_type} • {row.pharmacy.state}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          <div>{row.licenseCount} total</div>
-                          {row.expiredLicenseCount > 0 ? (
-                            <Badge variant="destructive">{row.expiredLicenseCount} expired</Badge>
-                          ) : row.expiringLicenseCount > 0 ? (
-                            <Badge variant="warning">{row.expiringLicenseCount} expiring</Badge>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="text-xs">{row.pharmacistCount}</TableCell>
-                        <TableCell className="text-xs">
-                          {row.complianceRecordCount}
-                          {row.missingComplianceInfo ? (
-                            <div>
-                              <Badge variant="warning">Missing Baseline</Badge>
+                {isMobile ? (
+                  <div className="divide-y divide-border">
+                    {(bundle?.rows ?? []).map((row) => {
+                      const revStatus = row.pharmacy.compliance_review_status ?? "not_submitted";
+                      const revMeta = COMPLIANCE_REVIEW_STATUS_META[revStatus];
+                      return (
+                        <div key={row.pharmacy.id} className="space-y-2.5 p-4 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-navy-900">
+                                {row.pharmacy.pharmacy_name}
+                              </p>
+                              <p className="font-mono text-muted-foreground">
+                                {row.pharmacy.pharmacy_code} • {row.pharmacy.state}
+                              </p>
                             </div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="text-xs">{row.pendingDocCount}</TableCell>
-                        <TableCell className="text-right">
-                          <Button asChild size="sm" variant="outline">
+                            <Badge variant={revMeta.tone === "danger" ? "destructive" : revMeta.tone === "amber" ? "warning" : revMeta.tone === "teal" ? "teal" : "secondary"}>
+                              {revMeta.label}
+                            </Badge>
+                          </div>
+                          <div className="flex flex-wrap gap-3 text-muted-foreground">
+                            <span>Licences: {row.licenseCount}</span>
+                            <span>Pharmacists: {row.pharmacistCount}</span>
+                            <span>Pending Docs: {row.pendingDocCount}</span>
+                          </div>
+                          <Button asChild size="sm" variant="outline" className="w-full">
                             <Link to={`/admin/compliance/${row.pharmacy.id}`}>
                               Inspect &amp; Review
                             </Link>
                           </Button>
-                        </TableCell>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Pharmacy</TableHead>
+                        <TableHead>Review Status</TableHead>
+                        <TableHead>Licences</TableHead>
+                        <TableHead>Pharmacists</TableHead>
+                        <TableHead>Records</TableHead>
+                        <TableHead>Pending Docs</TableHead>
+                        <TableHead className="text-right">Review</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {(bundle?.rows ?? []).map((row) => {
+                        const revStatus = row.pharmacy.compliance_review_status ?? "not_submitted";
+                        const revMeta = COMPLIANCE_REVIEW_STATUS_META[revStatus];
+                        return (
+                          <TableRow key={row.pharmacy.id}>
+                            <TableCell>
+                              <div className="font-medium text-navy-900">
+                                {row.pharmacy.pharmacy_name}
+                              </div>
+                              <div className="text-xs text-muted-foreground capitalize">
+                                <span className="font-mono">{row.pharmacy.pharmacy_code}</span> •{" "}
+                                {row.pharmacy.pharmacy_type} • {row.pharmacy.state}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              <Badge
+                                variant={
+                                  revMeta.tone === "danger"
+                                    ? "destructive"
+                                    : revMeta.tone === "amber"
+                                      ? "warning"
+                                      : revMeta.tone === "teal"
+                                        ? "teal"
+                                        : "secondary"
+                                }
+                              >
+                                {revMeta.label}
+                              </Badge>
+                              {row.pharmacy.compliance_publishing_restricted ? (
+                                <div className="mt-1">
+                                  <Badge variant="destructive">Publish Held</Badge>
+                                </div>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              <div>{row.licenseCount} total</div>
+                              {row.expiredLicenseCount > 0 ? (
+                                <Badge variant="destructive">{row.expiredLicenseCount} expired</Badge>
+                              ) : row.expiringLicenseCount > 0 ? (
+                                <Badge variant="warning">{row.expiringLicenseCount} expiring</Badge>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="text-xs">{row.pharmacistCount}</TableCell>
+                            <TableCell className="text-xs">
+                              {row.complianceRecordCount}
+                              {row.missingComplianceInfo ? (
+                                <div>
+                                  <Badge variant="warning">Missing Baseline</Badge>
+                                </div>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="text-xs">{row.pendingDocCount}</TableCell>
+                            <TableCell className="text-right">
+                              <Button asChild size="sm" variant="outline">
+                                <Link to={`/admin/compliance/${row.pharmacy.id}`}>
+                                  Inspect &amp; Review
+                                </Link>
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                )}
 
                 <div className="flex items-center justify-between border-t px-4 py-3 text-xs text-muted-foreground">
                   <span>

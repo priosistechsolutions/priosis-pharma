@@ -3,8 +3,14 @@ import { createClient } from "@supabase/supabase-js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { normalizeHostname } from "../src/utils/hostname.js";
+import { normalizePlatformSiteConfig } from "../src/modules/platform-settings/configNormalizer.js";
+import { DEFAULT_PLATFORM_SITE_CONFIG } from "../src/modules/platform-settings/defaultConfig.js";
+import {
+  buildPlatformStructuredDataGraphs,
+  resolvePlatformOrigin,
+} from "../src/lib/platformStructuredData.js";
 
-const CANONICAL_URL = "https://priosispharma.priosis.online/";
+const DEFAULT_CANONICAL_ORIGIN = "https://priosispharma.priosis.online";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -19,17 +25,21 @@ function escapeHtml(value: string): string {
   });
 }
 
+function escapeJsonLd(graphs: Array<Record<string, unknown>>): string {
+  return JSON.stringify(graphs).replace(/</g, "\\u003c");
+}
+
 function safeText(value: unknown, fallback: string, maxLength: number): string {
   return typeof value === "string" && value.trim()
     ? value.trim().slice(0, maxLength)
     : fallback;
 }
 
-function safeImageUrl(value: unknown): string | null {
-  if (typeof value !== "string") return null;
+function safeHttpsImageUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
 
   try {
-    const url = new URL(value);
+    const url = new URL(value.trim());
     return url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
@@ -55,37 +65,114 @@ function replaceMeta(
     : html.replace("</head>", `    ${tag}\n  </head>`);
 }
 
+function replaceCanonicalLink(html: string, href: string): string {
+  const tag = `<link rel="canonical" href="${escapeHtml(href)}" />`;
+  const pattern = /<link\s+[^>]*rel=["']canonical["'][^>]*\/?>/i;
+  return pattern.test(html)
+    ? html.replace(pattern, () => tag)
+    : html.replace("</head>", `    ${tag}\n  </head>`);
+}
+
+function isPrimaryPlatformHost(requestHost: string): boolean {
+  const primaryDomain = normalizeHostname(process.env.VITE_PRIMARY_DOMAIN) || "priosis.online";
+  const allowedHosts = new Set([
+    "priosispharma.priosis.online",
+    primaryDomain,
+    `www.${primaryDomain}`,
+    `priosispharma.${primaryDomain}`,
+  ]);
+  return allowedHosts.has(requestHost);
+}
+
 function renderSeoHtml(
   template: string,
-  config: {
-    title: string;
-    description: string;
-    imageUrl: string | null;
-  },
+  config: ReturnType<typeof normalizePlatformSiteConfig>,
+  canonicalOrigin: string,
 ): string {
-  let html = template.replace(
-    /<title>[\s\S]*?<\/title>/i,
-    () => `<title>${escapeHtml(config.title)}</title>`,
+  const canonicalUrl = `${canonicalOrigin}/`;
+  const title = safeText(
+    config.seo.title,
+    safeText(config.brand.name, "PRIOSIS PHARMA", 120),
+    200,
+  );
+  const description = safeText(
+    config.seo.description,
+    DEFAULT_PLATFORM_SITE_CONFIG.seo.description,
+    320,
+  );
+  const socialTitle = safeText(config.seo.socialTitle, title, 140);
+  const socialDescription = safeText(config.seo.socialDescription, description, 320);
+  const ogImageUrl =
+    safeHttpsImageUrl(config.seo.ogImageUrl) || `${canonicalOrigin}/og-image.png`;
+  const ogImageAlt = safeText(
+    config.seo.ogImageAlt,
+    `${config.brand.name} — Multi-Tenant Pharmacy Website, Domain & FSDA Compliance Platform`,
+    220,
   );
 
-  html = replaceMeta(html, "name", "description", config.description);
-  html = replaceMeta(html, "property", "og:type", "website");
-  html = replaceMeta(html, "property", "og:url", CANONICAL_URL);
-  html = replaceMeta(html, "property", "og:title", config.title);
-  html = replaceMeta(html, "property", "og:description", config.description);
-  html = replaceMeta(html, "name", "twitter:card", "summary_large_image");
-  html = replaceMeta(html, "name", "twitter:title", config.title);
-  html = replaceMeta(html, "name", "twitter:description", config.description);
+  let html = template.replace(
+    /<title>[\s\S]*?<\/title>/i,
+    () => `<title>${escapeHtml(title)}</title>`,
+  );
 
-  if (config.imageUrl) {
-    html = replaceMeta(html, "property", "og:image", config.imageUrl);
-    html = replaceMeta(html, "name", "twitter:image", config.imageUrl);
-  } else {
+  html = replaceCanonicalLink(html, canonicalUrl);
+  html = replaceMeta(html, "name", "description", description);
+  html = replaceMeta(html, "name", "theme-color", config.brand.themeColor || config.brand.primaryColor);
+  html = replaceMeta(html, "property", "og:type", "website");
+  html = replaceMeta(html, "property", "og:locale", "en_IN");
+  html = replaceMeta(html, "property", "og:site_name", config.brand.name);
+  html = replaceMeta(html, "property", "og:url", canonicalUrl);
+  html = replaceMeta(html, "property", "og:title", socialTitle);
+  html = replaceMeta(html, "property", "og:description", socialDescription);
+  html = replaceMeta(html, "property", "og:image", ogImageUrl);
+  html = replaceMeta(html, "property", "og:image:width", "1200");
+  html = replaceMeta(html, "property", "og:image:height", "630");
+  html = replaceMeta(html, "property", "og:image:alt", ogImageAlt);
+  html = replaceMeta(html, "name", "twitter:card", "summary_large_image");
+  html = replaceMeta(html, "name", "twitter:title", socialTitle);
+  html = replaceMeta(html, "name", "twitter:description", socialDescription);
+  html = replaceMeta(html, "name", "twitter:image", ogImageUrl);
+
+  if (config.brand.faviconUrl) {
+    const iconTag = `<link rel="icon" href="${escapeHtml(config.brand.faviconUrl)}" />`;
     html = html.replace(
-      /<meta\s+[^>]*(?:property=["']og:image["']|name=["']twitter:image["'])[^>]*\/?>/gi,
-      "",
+      /<link\s+[^>]*rel=["']icon["'][^>]*\/?>/i,
+      () => iconTag,
     );
   }
+
+  if (config.seo.googleSiteVerification) {
+    html = replaceMeta(
+      html,
+      "name",
+      "google-site-verification",
+      config.seo.googleSiteVerification,
+    );
+  }
+
+  if (config.seo.bingSiteVerification) {
+    html = replaceMeta(
+      html,
+      "name",
+      "msvalidate.01",
+      config.seo.bingSiteVerification,
+    );
+  }
+
+  for (const entry of config.seo.otherVerificationMeta) {
+    if (entry.metaName && entry.token) {
+      html = replaceMeta(html, "name", entry.metaName, entry.token);
+    }
+  }
+
+  const graphs = buildPlatformStructuredDataGraphs(config, {
+    canonicalOrigin,
+    pagePath: "/",
+    pageTitle: title,
+  });
+  const jsonLdScript = `<script id="priosis-platform-jsonld" type="application/ld+json">${escapeJsonLd(graphs)}</script>`;
+  html = html.replace(/<script[^>]*id=["']priosis-platform-jsonld["'][^>]*>[\s\S]*?<\/script>/i, "");
+  html = html.replace("</head>", `    ${jsonLdScript}\n  </head>`);
 
   return html;
 }
@@ -112,7 +199,7 @@ export default async function handler(
 
   const templatePath = path.join(process.cwd(), "dist", "spa-shell.html");
 
-  if (requestHost !== "priosispharma.priosis.online") {
+  if (!isPrimaryPlatformHost(requestHost)) {
     try {
       const html = await readFile(templatePath, "utf8");
       res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -149,27 +236,12 @@ export default async function handler(
         );
 
         if (!error && data && typeof data === "object") {
-          const config = data as {
-            seo?: { title?: unknown; description?: unknown; ogImageUrl?: unknown };
-            brand?: { name?: unknown };
-          };
-
-          const title = safeText(
-            config.seo?.title,
-            safeText(config.brand?.name, "PRIOSIS PHARMA", 120),
-            200,
+          const config = normalizePlatformSiteConfig(data);
+          const canonicalOrigin = resolvePlatformOrigin(
+            config,
+            DEFAULT_CANONICAL_ORIGIN,
           );
-          const description = safeText(
-            config.seo?.description,
-            "PRIOSIS PHARMA enterprise multi-tenant pharmacy website platform.",
-            320,
-          );
-
-          html = renderSeoHtml(html, {
-            title,
-            description,
-            imageUrl: safeImageUrl(config.seo?.ogImageUrl),
-          });
+          html = renderSeoHtml(html, config, canonicalOrigin);
         }
       } catch {
         // Keep the static HTML when the public settings service is unavailable.
@@ -190,8 +262,3 @@ export default async function handler(
     return res.status(500).send("Homepage temporarily unavailable");
   }
 }
-
-
-
-
-
